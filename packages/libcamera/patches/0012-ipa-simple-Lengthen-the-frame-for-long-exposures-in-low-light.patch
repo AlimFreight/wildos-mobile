@@ -1,0 +1,199 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] ipa: simple: Lengthen the frame for long exposures in low light
+
+The software ISP's AGC could only raise the gain once the exposure
+reached the frame set when the camera was configured (1/30 s with patch
+0010), so a dim room went straight to full gain: a dark, grainy
+viewfinder. Phones instead drop to a longer frame. With a sensor whose
+VBLANK can be set, the exposure may now run to twice the configured
+frame: the AGC fills the frame, raises the gain to 4x, then lengthens
+the frame (to 1/15 s) before raising the gain further, and gives the
+long frame back first when the light returns. VBLANK is applied with
+the exposure through DelayedControls, written ahead of it so the longer
+exposure is not clamped to the old frame.
+
+---
+diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
+index 99d6d5f..a9c180a 100644
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -61,6 +61,12 @@ static constexpr float kExpProportionalGain = 0.04;
+  */
+ static constexpr float kExpMaxStep = 0.15;
+ 
++/*
++ * The gain reached at the longest exposure within a normal frame before the
++ * frame is lengthened: a little grain is better than a halved frame rate.
++ */
++static constexpr double kLongExposureGain = 4.0;
++
+ /*
+  * Exposure compensation moves the MSV target by this much per EV. The MSV
+  * is not linear in light, so this is an approximation; it is kept inside
+@@ -123,30 +129,52 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
+ 				-kExpMaxStep, kExpMaxStep);
+ 	float factor = 1.0f + step;
+ 
++	const auto &cfg = context.configuration.agc;
++	const double longGain = std::clamp(kLongExposureGain, cfg.again10, cfg.againMax);
++	auto raiseGain = [&](double limit) {
++		double next = again * factor;
++		if (next - again < cfg.againMinStep)
++			next = again + cfg.againMinStep;
++		again = std::min(next, limit);
++	};
++	auto lowerGain = [&](double limit) {
++		double next = again * factor;
++		if (again - next < cfg.againMinStep)
++			next = again - cfg.againMinStep;
++		again = std::max(next, limit);
++	};
++	auto raiseExposure = [&](int32_t limit) {
++		int32_t next = static_cast<int32_t>(exposure * factor);
++		exposure = std::min(std::max(next, exposure + 1), limit);
++	};
++	auto lowerExposure = [&](int32_t limit) {
++		int32_t next = static_cast<int32_t>(exposure * factor);
++		exposure = std::max(std::min(next, exposure - 1), limit);
++	};
++
+ 	if (factor > 1.0f) {
+-		/* Scene too dark: increase exposure first, then gain. */
+-		if (exposure < context.configuration.agc.exposureMax) {
+-			int32_t next = static_cast<int32_t>(exposure * factor);
+-			exposure = std::max(next, exposure + 1);
+-		} else {
+-			double next = again * factor;
+-			if (next - again < context.configuration.agc.againMinStep)
+-				again += context.configuration.agc.againMinStep;
+-			else
+-				again = next;
+-		}
++		/*
++		 * Scene too dark: exposure up to the frame, gain up to
++		 * longGain, then a longer frame, then the rest of the gain.
++		 */
++		if (exposure < cfg.exposureMaxFrame)
++			raiseExposure(cfg.exposureMaxFrame);
++		else if (again < longGain)
++			raiseGain(longGain);
++		else if (exposure < cfg.exposureMax)
++			raiseExposure(cfg.exposureMax);
++		else
++			raiseGain(cfg.againMax);
+ 	} else {
+-		/* Scene too bright: decrease gain first, then exposure. */
+-		if (again > context.configuration.agc.again10) {
+-			double next = again * factor;
+-			if (again - next < context.configuration.agc.againMinStep)
+-				again -= context.configuration.agc.againMinStep;
+-			else
+-				again = next;
+-		} else {
+-			int32_t next = static_cast<int32_t>(exposure * factor);
+-			exposure = std::min(next, exposure - 1);
+-		}
++		/* Scene too bright: the same steps back down. */
++		if (again > longGain)
++			lowerGain(longGain);
++		else if (exposure > cfg.exposureMaxFrame)
++			lowerExposure(cfg.exposureMaxFrame);
++		else if (again > cfg.again10)
++			lowerGain(cfg.again10);
++		else
++			lowerExposure(cfg.exposureMin);
+ 	}
+ 
+ 	exposure = std::clamp(exposure, context.configuration.agc.exposureMin,
+diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
+index 477e7cf..6f45357 100644
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -27,6 +27,13 @@ namespace ipa::soft {
+ struct IPASessionConfiguration {
+ 	struct {
+ 		int32_t exposureMin, exposureMax;
++		/*
++		 * The longest exposure within the configured frame. Above it, up
++		 * to exposureMax, the frame is lengthened (VBLANK) to fit.
++		 */
++		int32_t exposureMaxFrame;
++		/* VBLANK of the configured frame, read from the first frame. */
++		int32_t vblankBase;
+ 		double againMin, againMax, again10, againMinStep;
+ 		utils::Duration lineDuration;
+ 	} agc;
+diff --git a/src/ipa/simple/soft_simple.cpp b/src/ipa/simple/soft_simple.cpp
+index 8bffd2a..632f3fe 100644
+--- a/src/ipa/simple/soft_simple.cpp
++++ b/src/ipa/simple/soft_simple.cpp
+@@ -216,6 +216,16 @@ int IPASoftSimple::configure(const IPAConfigInfo &configInfo)
+ 		context_.sensorInfo.minLineLength * 1.0s / context_.sensorInfo.pixelRate;
+ 	context_.configuration.agc.exposureMin = exposureInfo.min().get<int32_t>();
+ 	context_.configuration.agc.exposureMax = exposureInfo.max().get<int32_t>();
++	/*
++	 * In low light, let the exposure run to twice the configured frame
++	 * (1/15 s from 1/30 s) by lengthening the frame, as phones do, rather
++	 * than only raising the gain. Only with a sensor whose frame length can
++	 * be set.
++	 */
++	context_.configuration.agc.exposureMaxFrame = context_.configuration.agc.exposureMax;
++	context_.configuration.agc.vblankBase = -1;
++	if (sensorInfoMap_.find(V4L2_CID_VBLANK) != sensorInfoMap_.end())
++		context_.configuration.agc.exposureMax *= 2;
+ 	if (!context_.configuration.agc.exposureMin) {
+ 		LOG(IPASoft, Warning) << "Minimum exposure is zero, that can't be linear";
+ 		context_.configuration.agc.exposureMin = 1;
+@@ -337,6 +347,15 @@ void IPASoftSimple::processStats(const uint32_t frame,
+ 	ctrls.set(V4L2_CID_ANALOGUE_GAIN,
+ 		  static_cast<int32_t>(camHelper_ ? camHelper_->gainCode(againNew) : againNew));
+ 
++	/* The frame grows by what the exposure needs beyond the configured one. */
++	if (sensorControls.contains(V4L2_CID_VBLANK)) {
++		auto &agc = context_.configuration.agc;
++		if (agc.vblankBase < 0)
++			agc.vblankBase = sensorControls.get(V4L2_CID_VBLANK).get<int32_t>();
++		const int32_t extra = std::max(0, frameContext.sensor.exposure - agc.exposureMaxFrame);
++		ctrls.set(V4L2_CID_VBLANK, agc.vblankBase + extra);
++	}
++
+ 	setSensorControls.emit(ctrls);
+ }
+ 
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 103ee1c..2cdcc8a 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -572,6 +572,13 @@ SimpleCameraData::SimpleCameraData(SimplePipelineHandler *pipe,
+ 		{ V4L2_CID_ANALOGUE_GAIN, { delays.gainDelay, false } },
+ 		{ V4L2_CID_EXPOSURE, { delays.exposureDelay, false } },
+ 	};
++	/*
++	 * The IPA lengthens the frame for long exposures in low light. VBLANK
++	 * is written ahead of the rest, so the exposure it makes room for is
++	 * not clamped to the old frame.
++	 */
++	if (sensor_->controls().count(V4L2_CID_VBLANK))
++		params[V4L2_CID_VBLANK] = { delays.vblankDelay, true };
+ 	delayedCtrls_ = std::make_unique<DelayedControls>(sensor_->device(), params);
+ 
+ 	LOG(SimplePipeline, Debug)
+@@ -1055,7 +1062,17 @@ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ 	 * Both problems should be fixed.
+ 	 */
+ 	if (!frameStartEmitter_) {
+-		ControlList ctrls(sensorControls);
++		/* VBLANK first, for the same reason as in DelayedControls. */
++		ControlList vblank(sensor_->controls());
++		ControlList ctrls(sensor_->controls());
++		for (const auto &[id, value] : sensorControls) {
++			if (id == V4L2_CID_VBLANK)
++				vblank.set(id, value);
++			else
++				ctrls.set(id, value);
++		}
++		if (!vblank.empty())
++			sensor_->setControls(&vblank);
+ 		sensor_->setControls(&ctrls);
+ 	}
+ }

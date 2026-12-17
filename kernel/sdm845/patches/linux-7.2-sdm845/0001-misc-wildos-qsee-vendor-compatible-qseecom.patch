@@ -1,0 +1,1442 @@
+From: Wild OS
+Subject: [PATCH] misc: wildos-qsee: vendor-compatible /dev/qseecom and /dev/ion
+
+Mainline's qcom_scm only looks up QSEE apps the firmware loaded itself,
+on an allowlist of laptops. The OnePlus 6T's fingerprint matcher is a
+QSEE app (gfp9508) that its own userspace (libQSEEComAPI and Goodix's CA)
+loads and drives through the vendor kernel's /dev/qseecom, with buffers
+from the old handle-based ION.
+
+wildos-qsee gives that userspace both devices with the vendor ABI:
+loading apps (after cmnlib/cmnlib64, as qseecom.c does), the shared
+buffer, plain and fd-patched commands, unloading, and listeners: a call
+TrustZone answers "incomplete" goes to the listener it names (qseecomd's
+storage services) and back until it completes. The SCM calls are the
+vendor driver's (TZ_OS_LOAD_SERVICES_IMAGE, TZ_OS_APP_START,
+TZ_OS_APP_SHUTDOWN, TZ_APP_QSAPP_SEND_DATA, TZ_OS_REGISTER_LISTENER,
+TZ_OS_LISTENER_RESPONSE_HANDLER), made here because qcom_scm exports no
+loading call. Key management and service commands (RPMB provisioning
+among them) are refused on purpose.
+
+Tested on the 6T: OnePlus's own libQSEEComAPI.so (Android 11 bionic, in a
+chroot) starts gfp9508 through it and shuts it down; a static client
+checks ION, load, the shared buffer, a second client's query and unload.
+
+diff --git a/drivers/misc/Kconfig b/drivers/misc/Kconfig
+index 390256e..913d85f 100644
+--- a/drivers/misc/Kconfig
++++ b/drivers/misc/Kconfig
+@@ -651,4 +651,5 @@ source "drivers/misc/mchp_pci1xxxx/Kconfig"
+ source "drivers/misc/keba/Kconfig"
+ source "drivers/misc/amd-sbi/Kconfig"
+ source "drivers/misc/rp1/Kconfig"
++source "drivers/misc/wildos-qsee/Kconfig"
+ endmenu
+diff --git a/drivers/misc/Makefile b/drivers/misc/Makefile
+index fed47c7..37f9d9d 100644
+--- a/drivers/misc/Makefile
++++ b/drivers/misc/Makefile
+@@ -74,3 +74,4 @@ obj-$(CONFIG_MCHP_LAN966X_PCI)	+= lan966x-pci.o
+ obj-y				+= keba/
+ obj-y				+= amd-sbi/
+ obj-$(CONFIG_MISC_RP1)		+= rp1/
++obj-$(CONFIG_WILDOS_QSEE)	+= wildos-qsee/
+diff --git a/drivers/misc/wildos-qsee/Kconfig b/drivers/misc/wildos-qsee/Kconfig
+new file mode 100644
+index 0000000..37e0f98
+--- /dev/null
++++ b/drivers/misc/wildos-qsee/Kconfig
+@@ -0,0 +1,9 @@
++# SPDX-License-Identifier: GPL-2.0-only
++config WILDOS_QSEE
++	tristate "Qualcomm QSEE trusted apps through a vendor-compatible /dev/qseecom (Wild OS)"
++	depends on QCOM_SCM && ARM64 && DMA_SHARED_BUFFER
++	help
++	  Loads and talks to Qualcomm QSEE trusted apps with the ioctl ABI of
++	  the vendor kernels' qseecom driver, plus the old ION allocator their
++	  userspace uses, so a phone's own fingerprint stack can run on a
++	  mainline kernel. Key management and service commands are refused.
+diff --git a/drivers/misc/wildos-qsee/Makefile b/drivers/misc/wildos-qsee/Makefile
+new file mode 100644
+index 0000000..a9183be
+--- /dev/null
++++ b/drivers/misc/wildos-qsee/Makefile
+@@ -0,0 +1,2 @@
++obj-$(CONFIG_WILDOS_QSEE)	+= wildos_qsee.o
++wildos_qsee-y		:= core.o ion.o
+diff --git a/drivers/misc/wildos-qsee/core.c b/drivers/misc/wildos-qsee/core.c
+new file mode 100644
+index 0000000..a530d68
+--- /dev/null
++++ b/drivers/misc/wildos-qsee/core.c
+@@ -0,0 +1,1014 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * /dev/qseecom for phones whose trusted apps run in Qualcomm QSEE, with the
++ * ioctl ABI of the vendor kernels' qseecom driver, so the phone's own
++ * libQSEEComAPI and the apps' client libraries run unchanged. Mainline's
++ * qcom_scm only looks up apps firmware loaded itself; this loads them and
++ * talks to them, through the same SCM calls the vendor driver makes.
++ *
++ * Only what a fingerprint stack needs is here: loading and unloading apps,
++ * shared buffers, plain and fd-patched commands, and the listeners that
++ * serve an app's storage (qseecomd). Key management, service commands (RPMB
++ * provisioning among them) and the other vendor extras are refused on
++ * purpose.
++ *
++ * Buffers come from our /dev/ion (ion.c): contiguous, below 4 GiB and
++ * uncached, so a pointer inside one is a physical address away and no cache
++ * maintenance is needed around a call.
++ */
++
++#include <linux/arm-smccc.h>
++#include <linux/delay.h>
++#include <linux/dma-mapping.h>
++#include <linux/elf.h>
++#include <linux/firmware.h>
++#include <linux/firmware/qcom/qcom_scm.h>
++#include <linux/fs.h>
++#include <linux/list.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++
++#include "qsee.h"
++
++#define OWNER_SIP		2
++#define OWNER_TZ_APPS		48
++#define OWNER_QSEE_OS		50
++#define SVC_APP_ID_PLACEHOLDER	0
++#define SVC_APP_MGR		1
++#define SVC_INFO		6
++#define CMD_APP_START		0x01
++#define CMD_APP_SHUTDOWN	0x02
++#define CMD_APP_LOOKUP		0x03
++#define CMD_LOAD_SERVICES	0x07
++#define CMD_INFO_VERSION	0x03
++#define CMD_APP_SEND		0x01
++
++/* arginfo: argument count in bits 3:0, two type bits per argument above. */
++#define ARG_VAL	0
++#define ARG_RW	2
++#define ARGINFO(n, t0, t1, t2, t3, t4) \
++	((n) | (t0) << 4 | (t1) << 6 | (t2) << 8 | (t3) << 10 | (t4) << 12)
++
++#define RESULT_SUCCESS		0
++#define RESULT_INCOMPLETE	1
++#define RESULT_BLOCKED		2
++#define RESULT_ALREADY		((u32)-38)
++#define RES_APP_ID		0xEE01
++
++#define SCM_INTERRUPTED		1
++#define SCM_V2_EBUSY		-12
++
++#define MAX_APP_NAME		64
++#define MAX_ION_FD		4
++
++struct qseecom_send_cmd_req {
++	void __user *cmd_req_buf;
++	unsigned int cmd_req_len;
++	void __user *resp_buf;
++	unsigned int resp_len;
++};
++
++struct qseecom_ion_fd_info {
++	__s32 fd;
++	__u32 cmd_buf_offset;
++};
++
++struct qseecom_send_modfd_cmd_req {
++	void __user *cmd_req_buf;
++	unsigned int cmd_req_len;
++	void __user *resp_buf;
++	unsigned int resp_len;
++	struct qseecom_ion_fd_info ifd_data[MAX_ION_FD];
++};
++
++struct qseecom_load_img_req {
++	__u32 mdt_len;
++	__u32 img_len;
++	__s32 ifd_data_fd;
++	char img_name[MAX_APP_NAME];
++	__u32 app_arch;
++	__u32 app_id;
++};
++
++struct qseecom_set_sb_mem_param_req {
++	__s32 ifd_data_fd;
++	void __user *virt_sb_base;
++	__u32 sb_len;
++};
++
++struct qseecom_qseos_version_req {
++	unsigned int qseos_version;
++};
++
++struct qseecom_qseos_app_load_query {
++	char app_name[MAX_APP_NAME];
++	__u32 app_id;
++	__u32 app_arch;
++};
++
++struct qseecom_register_listener_req {
++	__u32 listener_id;
++	__s32 ifd_data_fd;
++	void __user *virt_sb_base;
++	__u32 sb_size;
++};
++
++struct qseecom_send_modfd_listener_resp {
++	void __user *resp_buf_ptr;
++	__u32 resp_len;
++	struct qseecom_ion_fd_info ifd_data[MAX_ION_FD];
++};
++
++#define QSEECOM_IOC_MAGIC 0x97
++#define IOCTL_REGISTER_LISTENER	_IOWR(QSEECOM_IOC_MAGIC, 1, struct qseecom_register_listener_req)
++#define IOCTL_SEND_MODFD_RESP	_IOWR(QSEECOM_IOC_MAGIC, 21, struct qseecom_send_modfd_listener_resp)
++#define IOCTL_SEND_MODFD_RESP_64 _IOWR(QSEECOM_IOC_MAGIC, 36, struct qseecom_send_modfd_listener_resp)
++#define IOCTL_UNREGISTER_LISTENER	_IO(QSEECOM_IOC_MAGIC, 2)
++#define IOCTL_SEND_CMD		_IOWR(QSEECOM_IOC_MAGIC, 3, struct qseecom_send_cmd_req)
++#define IOCTL_SEND_MODFD_CMD	_IOWR(QSEECOM_IOC_MAGIC, 4, struct qseecom_send_modfd_cmd_req)
++#define IOCTL_RECEIVE_REQ	_IO(QSEECOM_IOC_MAGIC, 5)
++#define IOCTL_SEND_RESP		_IO(QSEECOM_IOC_MAGIC, 6)
++#define IOCTL_LOAD_APP		_IOWR(QSEECOM_IOC_MAGIC, 7, struct qseecom_load_img_req)
++#define IOCTL_SET_MEM_PARAM	_IOWR(QSEECOM_IOC_MAGIC, 8, struct qseecom_set_sb_mem_param_req)
++#define IOCTL_UNLOAD_APP	_IO(QSEECOM_IOC_MAGIC, 9)
++#define IOCTL_GET_VERSION	_IOWR(QSEECOM_IOC_MAGIC, 10, struct qseecom_qseos_version_req)
++#define IOCTL_PERF_ENABLE	_IO(QSEECOM_IOC_MAGIC, 11)
++#define IOCTL_PERF_DISABLE	_IO(QSEECOM_IOC_MAGIC, 12)
++#define IOCTL_APP_LOADED_QUERY	_IOWR(QSEECOM_IOC_MAGIC, 15, struct qseecom_qseos_app_load_query)
++#define IOCTL_SET_BUS_SCALING	_IOWR(QSEECOM_IOC_MAGIC, 23, int)
++#define IOCTL_SEND_MODFD_CMD_64	_IOWR(QSEECOM_IOC_MAGIC, 35, struct qseecom_send_modfd_cmd_req)
++
++static char *fwdir = "qcom/sdm845/oneplus6/qsee";
++module_param(fwdir, charp, 0444);
++MODULE_PARM_DESC(fwdir, "Firmware directory holding cmnlib and cmnlib64 (.mdt and .bNN)");
++
++struct device *wqsee_dev;
++static struct platform_device *pdev;
++static DEFINE_MUTEX(qsee_lock);	/* TrustZone calls and the app table */
++static LIST_HEAD(apps);
++static bool cmnlib_loaded, cmnlib64_loaded;
++static u32 qsee_version;
++
++struct qsee_app {
++	struct list_head list;
++	char name[MAX_APP_NAME];
++	u32 id;
++	u32 arch;
++	int refs;
++	bool keep;	/* loaded by the bootloader: never shut down */
++};
++
++struct qsee_listener;
++
++/* One open /dev/qseecom: the app it talks to and its shared buffer, or the
++ * listener it serves. */
++struct qsee_client {
++	struct qsee_app *app;
++	struct qsee_listener *listener;
++	struct dma_buf *sb_dmabuf;
++	struct wqsee_buf *sb;
++	unsigned long sb_user;
++	u32 sb_len;
++};
++
++struct qsee_res {
++	unsigned long a0, result, type, data;
++};
++
++/*
++ * One SCM call as qcom_scm-smc.c makes it: SMC64 standard call, the first
++ * three arguments in x2..x4 and, past four, the rest in a buffer whose
++ * address goes in x5. Retried while TrustZone was interrupted or busy.
++ */
++static void qsee_call(u32 owner, u32 svc, u32 cmd, u32 arginfo,
++		      const u64 *args, struct qsee_res *r)
++{
++	struct arm_smccc_quirk quirk = { .id = ARM_SMCCC_QUIRK_QCOM_A6 };
++	unsigned long fn = ARM_SMCCC_CALL_VAL(ARM_SMCCC_STD_CALL, ARM_SMCCC_SMC_64,
++					      owner, (svc << 8) | (cmd & 0xff));
++	int nargs = arginfo & 0xf;
++	unsigned long x[4] = {};
++	struct arm_smccc_res res;
++	dma_addr_t ext_phys = 0;
++	__le64 *ext = NULL;
++	int i, busy = 0;
++
++	if (nargs > 4) {
++		ext = dma_alloc_coherent(wqsee_dev, PAGE_SIZE, &ext_phys, GFP_KERNEL);
++		if (!ext) {
++			r->a0 = -ENOMEM;
++			return;
++		}
++		for (i = 3; i < nargs; i++)
++			ext[i - 3] = cpu_to_le64(args[i]);
++		x[0] = args[0];
++		x[1] = args[1];
++		x[2] = args[2];
++		x[3] = ext_phys;
++	} else {
++		for (i = 0; i < nargs; i++)
++			x[i] = args[i];
++	}
++
++	do {
++		unsigned long a0 = fn;
++
++		quirk.state.a6 = 0;
++		do {
++			arm_smccc_smc_quirk(a0, arginfo, x[0], x[1], x[2], x[3],
++					    quirk.state.a6, 0, &res, &quirk);
++			if (res.a0 == SCM_INTERRUPTED)
++				a0 = res.a0;
++		} while (res.a0 == SCM_INTERRUPTED);
++		if ((long)res.a0 == SCM_V2_EBUSY)
++			msleep(30);
++	} while ((long)res.a0 == SCM_V2_EBUSY && busy++ < 20);
++
++	if (ext)
++		dma_free_coherent(wqsee_dev, PAGE_SIZE, ext, ext_phys);
++	r->a0 = res.a0;
++	r->result = res.a1;
++	r->type = res.a2;
++	r->data = res.a3;
++}
++
++/*
++ * Listeners: userspace services (qseecomd's file system, RPMB and GPT
++ * services) that a trusted app's call can need halfway through. TrustZone
++ * answers such a call "incomplete", naming the listener; the request is
++ * already in that listener's shared buffer. The listener is woken from
++ * RECEIVE_REQ, answers in the same buffer and says so with SEND_RESP, and
++ * TrustZone is told to carry on, which can end in another listener request.
++ */
++struct qsee_listener {
++	struct list_head list;
++	u32 id;
++	struct dma_buf *dmabuf;
++	struct wqsee_buf *sb;
++	unsigned long sb_user;
++	u32 sb_len;
++	wait_queue_head_t rcv_wq;	/* the listener waits for a request */
++	wait_queue_head_t rsp_wq;	/* the caller waits for its answer */
++	bool rcv_req;
++	bool rsp_ready;
++	bool gone;
++};
++
++static LIST_HEAD(listeners);
++static DEFINE_MUTEX(listener_lock);
++
++#define SVC_LISTENER		2
++#define CMD_LISTENER_REGISTER	0x01
++#define CMD_LISTENER_DEREGISTER	0x02
++#define CMD_LISTENER_RESPONSE	0x03
++#define RES_LISTENER_ID		0xEE02
++#define LISTENER_TIMEOUT	(30 * HZ)
++
++static struct qsee_listener *listener_find(u32 id)
++{
++	struct qsee_listener *l;
++
++	list_for_each_entry(l, &listeners, list)
++		if (l->id == id)
++			return l;
++	return NULL;
++}
++
++/*
++ * The SCM call, and then every listener request it leads to, until
++ * TrustZone answers for good. Called with qsee_lock held, so one trusted-app
++ * call is in flight at a time, as the vendor driver's app lock arranged.
++ */
++static void qsee_call_complete(u32 owner, u32 svc, u32 cmd, u32 arginfo,
++			       const u64 *args, struct qsee_res *r)
++{
++	qsee_call(owner, svc, cmd, arginfo, args, r);
++
++	while (!r->a0 && (u32)r->result == RESULT_INCOMPLETE) {
++		u32 id = r->data;
++		u64 rsp[2] = { id, 0 };
++		struct qsee_listener *l;
++		long left = 0;
++
++		mutex_lock(&listener_lock);
++		l = listener_find(id);
++		if (l) {
++			l->rsp_ready = false;
++			l->rcv_req = true;
++			wake_up_interruptible(&l->rcv_wq);
++		}
++		mutex_unlock(&listener_lock);
++
++		if (l)
++			left = wait_event_timeout(l->rsp_wq, l->rsp_ready || l->gone,
++						  LISTENER_TIMEOUT);
++		if (!l || !left || l->gone) {
++			dev_err(wqsee_dev, "listener 0x%x %s\n", id,
++				!l ? "is not registered" : "did not answer");
++			rsp[1] = (u32)-1;
++		}
++		qsee_call(OWNER_QSEE_OS, SVC_LISTENER, CMD_LISTENER_RESPONSE,
++			  ARGINFO(2, 0, 0, 0, 0, 0), rsp, r);
++	}
++}
++
++static int qsee_result(const char *what, struct qsee_res *r)
++{
++	if (r->a0) {
++		dev_err(wqsee_dev, "%s: scm call failed (%ld)\n", what, (long)r->a0);
++		return -EIO;
++	}
++	switch ((u32)r->result) {
++	case RESULT_SUCCESS:
++		return 0;
++	case RESULT_INCOMPLETE:
++	case RESULT_BLOCKED:
++		dev_err(wqsee_dev, "%s: TrustZone still waits on listener 0x%lx\n",
++			what, r->data);
++		return -EIO;
++	case RESULT_ALREADY:
++		return -EEXIST;
++	}
++	dev_err(wqsee_dev, "%s: result 0x%lx\n", what, r->result);
++	return -EIO;
++}
++
++static struct qsee_app *app_find(const char *name)
++{
++	struct qsee_app *a;
++
++	list_for_each_entry(a, &apps, list)
++		if (!strcmp(a->name, name))
++			return a;
++	return NULL;
++}
++
++static struct qsee_app *app_adopt(const char *name);
++
++static void app_put(struct qsee_app *a)
++{
++	struct qsee_res r;
++	u64 args[1];
++
++	lockdep_assert_held(&qsee_lock);
++	if (--a->refs > 0 || a->keep)
++		return;
++	args[0] = a->id;
++	qsee_call_complete(OWNER_QSEE_OS, SVC_APP_MGR, CMD_APP_SHUTDOWN, ARGINFO(1, 0, 0, 0, 0, 0), args, &r);
++	dev_info(wqsee_dev, "%s (app %u) unloaded: %d\n", a->name, a->id, qsee_result("shutdown", &r));
++	list_del(&a->list);
++	kfree(a);
++}
++
++/* The common libraries apps link against, from firmware, as qseecom.c loads
++ * them before the first app of each architecture. */
++static int load_cmnlib(const char *name)
++{
++	const struct firmware *fw;
++	dma_addr_t phys;
++	size_t total, mdt_len;
++	struct qsee_res r;
++	char path[128];
++	int i, nseg, ret;
++	u64 args[3];
++	u8 *buf, *p;
++
++	snprintf(path, sizeof(path), "%s/%s.mdt", fwdir, name);
++	ret = request_firmware(&fw, path, wqsee_dev);
++	if (ret)
++		return ret;
++	if (fw->data[EI_CLASS] == ELFCLASS64)
++		nseg = ((const struct elf64_hdr *)fw->data)->e_phnum;
++	else
++		nseg = ((const struct elf32_hdr *)fw->data)->e_phnum;
++	mdt_len = total = fw->size;
++	release_firmware(fw);
++	for (i = 0; i < nseg; i++) {
++		snprintf(path, sizeof(path), "%s/%s.b%02d", fwdir, name, i);
++		ret = request_firmware(&fw, path, wqsee_dev);
++		if (ret)
++			return ret;
++		total += fw->size;
++		release_firmware(fw);
++	}
++	buf = dma_alloc_coherent(wqsee_dev, PAGE_ALIGN(total), &phys, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	p = buf;
++	for (i = -1; i < nseg; i++) {
++		if (i < 0)
++			snprintf(path, sizeof(path), "%s/%s.mdt", fwdir, name);
++		else
++			snprintf(path, sizeof(path), "%s/%s.b%02d", fwdir, name, i);
++		ret = request_firmware(&fw, path, wqsee_dev);
++		if (ret)
++			goto out;
++		memcpy(p, fw->data, fw->size);
++		p += fw->size;
++		release_firmware(fw);
++	}
++	args[0] = mdt_len;
++	args[1] = total;
++	args[2] = phys;
++	qsee_call_complete(OWNER_QSEE_OS, SVC_APP_MGR, CMD_LOAD_SERVICES, ARGINFO(3, 0, 0, 0, 0, 0), args, &r);
++	ret = qsee_result(name, &r);
++	if (ret == -EEXIST)
++		ret = 0;
++	dev_info(wqsee_dev, "%s loaded: %d\n", name, ret);
++out:
++	dma_free_coherent(wqsee_dev, PAGE_ALIGN(total), buf, phys);
++	return ret;
++}
++
++static int ensure_cmnlib(u32 arch)
++{
++	int ret;
++
++	if (arch == ELFCLASS32 && !cmnlib_loaded) {
++		ret = load_cmnlib("cmnlib");
++		if (ret)
++			return ret;
++		cmnlib_loaded = true;
++	}
++	if (arch == ELFCLASS64 && !cmnlib64_loaded) {
++		ret = load_cmnlib("cmnlib64");
++		if (ret)
++			return ret;
++		cmnlib64_loaded = true;
++	}
++	return 0;
++}
++
++static long ioctl_load_app(struct qsee_client *c, void __user *uarg)
++{
++	struct qseecom_load_img_req req;
++	struct dma_buf *dmabuf;
++	struct wqsee_buf *img;
++	struct qsee_app *a;
++	struct qsee_res r;
++	u64 args[3];
++	u32 arch;
++	int ret;
++
++	if (c->app)
++		return -EBUSY;
++	if (copy_from_user(&req, uarg, sizeof(req)))
++		return -EFAULT;
++	req.img_name[MAX_APP_NAME - 1] = '\0';
++
++	mutex_lock(&qsee_lock);
++	a = app_find(req.img_name);
++	if (a) {
++		a->refs++;
++		goto bind;
++	}
++
++	img = wqsee_buf_get(req.ifd_data_fd, &dmabuf);
++	if (!img) {
++		ret = -EINVAL;
++		goto unlock;
++	}
++	if (req.img_len > img->size || req.mdt_len > req.img_len || req.mdt_len < EI_NIDENT ||
++	    memcmp(img->vaddr, ELFMAG, SELFMAG)) {
++		ret = -EINVAL;
++		goto put;
++	}
++	arch = ((u8 *)img->vaddr)[EI_CLASS];
++	ret = ensure_cmnlib(arch);
++	if (ret)
++		goto put;
++
++	args[0] = req.mdt_len;
++	args[1] = req.img_len;
++	args[2] = img->phys;
++	qsee_call_complete(OWNER_QSEE_OS, SVC_APP_MGR, CMD_APP_START, ARGINFO(3, 0, 0, 0, 0, 0), args, &r);
++	ret = qsee_result(req.img_name, &r);
++	if (ret == -EEXIST) {
++		a = app_adopt(req.img_name);
++		if (a) {
++			a->refs++;
++			wqsee_buf_put(dmabuf);
++			goto bind;
++		}
++	}
++	if (ret)
++		goto put;
++	if (r.type != RES_APP_ID) {
++		ret = -EIO;
++		goto put;
++	}
++	a = kzalloc(sizeof(*a), GFP_KERNEL);
++	if (!a) {
++		ret = -ENOMEM;
++		goto put;
++	}
++	strscpy(a->name, req.img_name, sizeof(a->name));
++	a->id = r.data;
++	a->arch = arch;
++	a->refs = 1;
++	list_add_tail(&a->list, &apps);
++	wqsee_buf_put(dmabuf);
++	dev_info(wqsee_dev, "%s loaded as app %u\n", a->name, a->id);
++bind:
++	c->app = a;
++	req.app_id = a->id;
++	mutex_unlock(&qsee_lock);
++	return copy_to_user(uarg, &req, sizeof(req)) ? -EFAULT : 0;
++put:
++	wqsee_buf_put(dmabuf);
++unlock:
++	mutex_unlock(&qsee_lock);
++	return ret;
++}
++
++/* 0 when the app is not loaded; -EEXIST, bound to it, when it is. */
++/*
++ * An app TrustZone already runs that we did not load: on the 6T the
++ * bootloader loads keymaster (androidboot.keymaster=1), which gatekeeper
++ * then asks for by name. Found through qcom_scm's own lookup, registered
++ * with no references, and never shut down by us, as the vendor driver
++ * treats apps the bootloader loaded.
++ */
++static struct qsee_app *app_adopt(const char *name)
++{
++	struct qsee_app *a;
++	u32 id;
++
++	lockdep_assert_held(&qsee_lock);
++	if (qcom_scm_qseecom_app_get_id(name, &id))
++		return NULL;
++	a = kzalloc(sizeof(*a), GFP_KERNEL);
++	if (!a)
++		return NULL;
++	strscpy(a->name, name, sizeof(a->name));
++	a->id = id;
++	a->keep = true;
++	list_add_tail(&a->list, &apps);
++	dev_info(wqsee_dev, "%s is already running in TrustZone as app %u\n", name, id);
++	return a;
++}
++
++static long ioctl_query(struct qsee_client *c, void __user *uarg)
++{
++	struct qseecom_qseos_app_load_query q;
++	struct qsee_app *a;
++
++	if (copy_from_user(&q, uarg, sizeof(q)))
++		return -EFAULT;
++	q.app_name[MAX_APP_NAME - 1] = '\0';
++	mutex_lock(&qsee_lock);
++	a = app_find(q.app_name);
++	if (!a && !c->app)
++		a = app_adopt(q.app_name);
++	if (!a || c->app) {
++		mutex_unlock(&qsee_lock);
++		return 0;
++	}
++	a->refs++;
++	c->app = a;
++	q.app_id = a->id;
++	q.app_arch = a->arch;
++	mutex_unlock(&qsee_lock);
++	if (copy_to_user(uarg, &q, sizeof(q)))
++		return -EFAULT;
++	return -EEXIST;
++}
++
++static long ioctl_set_mem(struct qsee_client *c, void __user *uarg)
++{
++	struct qseecom_set_sb_mem_param_req req;
++	struct dma_buf *dmabuf;
++	struct wqsee_buf *b;
++
++	if (copy_from_user(&req, uarg, sizeof(req)))
++		return -EFAULT;
++	b = wqsee_buf_get(req.ifd_data_fd, &dmabuf);
++	if (!b)
++		return -EINVAL;
++	if (req.sb_len > b->size || !req.sb_len) {
++		wqsee_buf_put(dmabuf);
++		return -EINVAL;
++	}
++	if (c->sb_dmabuf)
++		wqsee_buf_put(c->sb_dmabuf);
++	c->sb_dmabuf = dmabuf;
++	c->sb = b;
++	c->sb_user = (unsigned long)req.virt_sb_base;
++	c->sb_len = req.sb_len;
++	return 0;
++}
++
++/* A user pointer the client wrote into its shared buffer, as the physical
++ * address TrustZone reads it from. */
++static int sb_phys(struct qsee_client *c, void __user *p, u32 len, u64 *phys)
++{
++	unsigned long u = (unsigned long)p;
++
++	if (!c->sb || u < c->sb_user || len > c->sb_len ||
++	    u - c->sb_user > c->sb_len - len)
++		return -EINVAL;
++	*phys = c->sb->phys + (u - c->sb_user);
++	return 0;
++}
++
++static int app_send(struct qsee_client *c, void __user *req, u32 req_len,
++		    void __user *rsp, u32 rsp_len)
++{
++	struct qsee_res r;
++	u64 args[5];
++	int ret;
++
++	if (!c->app)
++		return -EINVAL;
++	ret = sb_phys(c, req, req_len, &args[1]);
++	if (!ret)
++		ret = sb_phys(c, rsp, rsp_len, &args[3]);
++	if (ret)
++		return ret;
++	args[0] = c->app->id;
++	args[2] = req_len;
++	args[4] = rsp_len;
++	mutex_lock(&qsee_lock);
++	qsee_call_complete(OWNER_TZ_APPS, SVC_APP_ID_PLACEHOLDER, CMD_APP_SEND,
++		  ARGINFO(5, ARG_VAL, ARG_RW, ARG_VAL, ARG_RW, ARG_VAL), args, &r);
++	mutex_unlock(&qsee_lock);
++	return qsee_result(c->app->name, &r);
++}
++
++static long ioctl_send(struct qsee_client *c, void __user *uarg)
++{
++	struct qseecom_send_cmd_req req;
++
++	if (copy_from_user(&req, uarg, sizeof(req)))
++		return -EFAULT;
++	return app_send(c, req.cmd_req_buf, req.cmd_req_len, req.resp_buf, req.resp_len);
++}
++
++/*
++ * The fd-patched send: each listed buffer's physical address is written into
++ * the request at its offset (32 or 64 bits), as the vendor driver does, then
++ * the request goes out as usual.
++ */
++static long ioctl_send_modfd(struct qsee_client *c, void __user *uarg, bool wide)
++{
++	struct qseecom_send_modfd_cmd_req req;
++	struct dma_buf *held[MAX_ION_FD] = {};
++	u8 *cmd;
++	u64 phys;
++	int i, ret;
++
++	if (copy_from_user(&req, uarg, sizeof(req)))
++		return -EFAULT;
++	ret = sb_phys(c, req.cmd_req_buf, req.cmd_req_len, &phys);
++	if (ret)
++		return ret;
++	cmd = (u8 *)c->sb->vaddr + ((unsigned long)req.cmd_req_buf - c->sb_user);
++
++	for (i = 0; i < MAX_ION_FD; i++) {
++		struct qseecom_ion_fd_info *f = &req.ifd_data[i];
++		struct wqsee_buf *b;
++		u32 w = wide ? 8 : 4;
++
++		if (f->fd <= 0)
++			continue;
++		b = wqsee_buf_get(f->fd, &held[i]);
++		if (!b || f->cmd_buf_offset > req.cmd_req_len - w || req.cmd_req_len < w) {
++			ret = -EINVAL;
++			goto out;
++		}
++		if (wide) {
++			__le64 v = cpu_to_le64(b->phys);
++
++			memcpy(cmd + f->cmd_buf_offset, &v, 8);
++		} else {
++			__le32 v = cpu_to_le32((u32)b->phys);
++
++			memcpy(cmd + f->cmd_buf_offset, &v, 4);
++		}
++	}
++	ret = app_send(c, req.cmd_req_buf, req.cmd_req_len, req.resp_buf, req.resp_len);
++out:
++	for (i = 0; i < MAX_ION_FD; i++)
++		if (held[i])
++			wqsee_buf_put(held[i]);
++	return ret;
++}
++
++static void listener_drop(struct qsee_listener *l)
++{
++	struct qsee_res r;
++	u64 args[1] = { l->id };
++
++	mutex_lock(&listener_lock);
++	list_del(&l->list);
++	l->gone = true;
++	wake_up(&l->rsp_wq);
++	mutex_unlock(&listener_lock);
++	/* A call waiting on this listener holds qsee_lock until it has told
++	 * TrustZone the listener failed; only then can it be freed. */
++	mutex_lock(&qsee_lock);
++	qsee_call(OWNER_QSEE_OS, SVC_LISTENER, CMD_LISTENER_DEREGISTER,
++		  ARGINFO(1, 0, 0, 0, 0, 0), args, &r);
++	mutex_unlock(&qsee_lock);
++	dev_info(wqsee_dev, "listener 0x%x unregistered (%ld/0x%lx)\n", l->id,
++		 (long)r.a0, r.result);
++	wqsee_buf_put(l->dmabuf);
++	kfree(l);
++}
++
++static long ioctl_register_listener(struct qsee_client *c, void __user *uarg)
++{
++	struct qseecom_register_listener_req req;
++	struct qsee_listener *l;
++	struct qsee_res r;
++	u64 args[3];
++	int ret;
++
++	if (c->app || c->listener)
++		return -EBUSY;
++	if (copy_from_user(&req, uarg, sizeof(req)))
++		return -EFAULT;
++	l = kzalloc(sizeof(*l), GFP_KERNEL);
++	if (!l)
++		return -ENOMEM;
++	l->sb = wqsee_buf_get(req.ifd_data_fd, &l->dmabuf);
++	if (!l->sb || !req.sb_size || req.sb_size > l->sb->size) {
++		if (l->sb)
++			wqsee_buf_put(l->dmabuf);
++		kfree(l);
++		return -EINVAL;
++	}
++	l->id = req.listener_id;
++	l->sb_user = (unsigned long)req.virt_sb_base;
++	l->sb_len = req.sb_size;
++	init_waitqueue_head(&l->rcv_wq);
++	init_waitqueue_head(&l->rsp_wq);
++
++	mutex_lock(&qsee_lock);
++	mutex_lock(&listener_lock);
++	if (listener_find(l->id)) {
++		mutex_unlock(&listener_lock);
++		mutex_unlock(&qsee_lock);
++		wqsee_buf_put(l->dmabuf);
++		kfree(l);
++		return -EBUSY;
++	}
++	list_add_tail(&l->list, &listeners);
++	mutex_unlock(&listener_lock);
++	args[0] = l->id;
++	args[1] = l->sb->phys;
++	/*
++	 * The whole buffer, as the vendor driver registers it (ion_phys gives
++	 * the allocation's length): TrustZone refuses the RPMB listener's
++	 * 0x6400, which is not a whole number of pages.
++	 */
++	args[2] = l->sb->size;
++	qsee_call(OWNER_QSEE_OS, SVC_LISTENER, CMD_LISTENER_REGISTER,
++		  ARGINFO(3, ARG_VAL, ARG_RW, ARG_VAL, 0, 0), args, &r);
++	mutex_unlock(&qsee_lock);
++	ret = qsee_result("register listener", &r);
++	dev_info(wqsee_dev, "listener 0x%x registered: %d\n", l->id, ret);
++	if (ret) {
++		mutex_lock(&listener_lock);
++		list_del(&l->list);
++		mutex_unlock(&listener_lock);
++		wqsee_buf_put(l->dmabuf);
++		kfree(l);
++		return ret;
++	}
++	c->listener = l;
++	return 0;
++}
++
++static long ioctl_receive(struct qsee_client *c)
++{
++	struct qsee_listener *l = c->listener;
++	int ret;
++
++	if (!l)
++		return -EINVAL;
++	ret = wait_event_interruptible(l->rcv_wq, l->rcv_req);
++	if (ret)
++		return ret;
++	l->rcv_req = false;
++	return 0;
++}
++
++/* The listener's answer is in its buffer; for the fd-patched answer, the
++ * listed buffers' addresses go into it first. */
++static long ioctl_send_resp(struct qsee_client *c, void __user *uarg, int kind)
++{
++	struct qsee_listener *l = c->listener;
++	struct dma_buf *held[MAX_ION_FD] = {};
++	int i, ret = 0;
++
++	if (!l)
++		return -EINVAL;
++	if (kind) {
++		struct qseecom_send_modfd_listener_resp req;
++		unsigned long off;
++		u32 w = kind == 2 ? 8 : 4;
++		u8 *rsp;
++
++		if (copy_from_user(&req, uarg, sizeof(req)))
++			return -EFAULT;
++		off = (unsigned long)req.resp_buf_ptr - l->sb_user;
++		if ((unsigned long)req.resp_buf_ptr < l->sb_user || req.resp_len > l->sb_len ||
++		    off > l->sb_len - req.resp_len || req.resp_len < w)
++			return -EINVAL;
++		rsp = (u8 *)l->sb->vaddr + off;
++		for (i = 0; i < MAX_ION_FD; i++) {
++			struct qseecom_ion_fd_info *f = &req.ifd_data[i];
++			struct wqsee_buf *b;
++
++			if (f->fd <= 0)
++				continue;
++			b = wqsee_buf_get(f->fd, &held[i]);
++			if (!b || f->cmd_buf_offset > req.resp_len - w) {
++				ret = -EINVAL;
++				goto out;
++			}
++			if (w == 8) {
++				__le64 v = cpu_to_le64(b->phys);
++
++				memcpy(rsp + f->cmd_buf_offset, &v, 8);
++			} else {
++				__le32 v = cpu_to_le32((u32)b->phys);
++
++				memcpy(rsp + f->cmd_buf_offset, &v, 4);
++			}
++		}
++	}
++	l->rsp_ready = true;
++	wake_up(&l->rsp_wq);
++out:
++	for (i = 0; i < MAX_ION_FD; i++)
++		if (held[i])
++			wqsee_buf_put(held[i]);
++	return ret;
++}
++
++static long qsee_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct qsee_client *c = file->private_data;
++	void __user *uarg = (void __user *)arg;
++
++	switch (cmd) {
++	case IOCTL_GET_VERSION: {
++		struct qseecom_qseos_version_req v = { .qseos_version = qsee_version };
++
++		return copy_to_user(uarg, &v, sizeof(v)) ? -EFAULT : 0;
++	}
++	case IOCTL_LOAD_APP:
++		return ioctl_load_app(c, uarg);
++	case IOCTL_APP_LOADED_QUERY:
++		return ioctl_query(c, uarg);
++	case IOCTL_SET_MEM_PARAM:
++		return ioctl_set_mem(c, uarg);
++	case IOCTL_SEND_CMD:
++		return ioctl_send(c, uarg);
++	case IOCTL_SEND_MODFD_CMD:
++		return ioctl_send_modfd(c, uarg, false);
++	case IOCTL_SEND_MODFD_CMD_64:
++		return ioctl_send_modfd(c, uarg, true);
++	case IOCTL_UNLOAD_APP:
++		mutex_lock(&qsee_lock);
++		if (c->app)
++			app_put(c->app);
++		c->app = NULL;
++		mutex_unlock(&qsee_lock);
++		return 0;
++	/* Clock and bus votes: mainline's interconnect and clocks are already up. */
++	case IOCTL_PERF_ENABLE:
++	case IOCTL_PERF_DISABLE:
++	case IOCTL_SET_BUS_SCALING:
++		return 0;
++	case IOCTL_REGISTER_LISTENER:
++		return ioctl_register_listener(c, uarg);
++	case IOCTL_UNREGISTER_LISTENER:
++		if (!c->listener)
++			return -EINVAL;
++		listener_drop(c->listener);
++		c->listener = NULL;
++		return 0;
++	case IOCTL_RECEIVE_REQ:
++		return ioctl_receive(c);
++	case IOCTL_SEND_RESP:
++		return ioctl_send_resp(c, uarg, 0);
++	case IOCTL_SEND_MODFD_RESP:
++		return ioctl_send_resp(c, uarg, 1);
++	case IOCTL_SEND_MODFD_RESP_64:
++		return ioctl_send_resp(c, uarg, 2);
++	}
++	dev_dbg(wqsee_dev, "ioctl 0x%x refused\n", cmd);
++	return -ENOTTY;
++}
++
++static int qsee_open(struct inode *inode, struct file *file)
++{
++	struct qsee_client *c = kzalloc(sizeof(*c), GFP_KERNEL);
++
++	if (!c)
++		return -ENOMEM;
++	file->private_data = c;
++	return 0;
++}
++
++static int qsee_release(struct inode *inode, struct file *file)
++{
++	struct qsee_client *c = file->private_data;
++
++	if (c->listener)
++		listener_drop(c->listener);
++	mutex_lock(&qsee_lock);
++	if (c->app)
++		app_put(c->app);
++	mutex_unlock(&qsee_lock);
++	if (c->sb_dmabuf)
++		wqsee_buf_put(c->sb_dmabuf);
++	kfree(c);
++	return 0;
++}
++
++static const struct file_operations qsee_fops = {
++	.owner = THIS_MODULE,
++	.open = qsee_open,
++	.release = qsee_release,
++	.unlocked_ioctl = qsee_ioctl,
++};
++
++static struct miscdevice qsee_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "qseecom",
++	.fops = &qsee_fops,
++	.mode = 0660,
++};
++
++static int __init wqsee_init(void)
++{
++	struct qsee_res r;
++	u64 args[1] = { 10 };
++	int ret;
++
++	if (!qcom_scm_is_available())
++		return -EPROBE_DEFER;
++	pdev = platform_device_register_simple("wildos-qsee", -1, NULL, 0);
++	if (IS_ERR(pdev))
++		return PTR_ERR(pdev);
++	wqsee_dev = &pdev->dev;
++	ret = dma_coerce_mask_and_coherent(wqsee_dev, DMA_BIT_MASK(32));
++	if (ret)
++		goto fail;
++
++	qsee_call(OWNER_SIP, SVC_INFO, CMD_INFO_VERSION, ARGINFO(1, 0, 0, 0, 0, 0), args, &r);
++	if (r.a0) {
++		ret = -ENODEV;
++		goto fail;
++	}
++	qsee_version = r.result;
++	dev_info(wqsee_dev, "QSEE version 0x%x\n", qsee_version);
++
++	ret = wqsee_ion_init(wqsee_dev);
++	if (ret)
++		goto fail;
++	qsee_misc.parent = wqsee_dev;
++	ret = misc_register(&qsee_misc);
++	if (ret)
++		goto fail_ion;
++	return 0;
++fail_ion:
++	wqsee_ion_exit();
++fail:
++	platform_device_unregister(pdev);
++	return ret;
++}
++
++static void __exit wqsee_exit(void)
++{
++	struct qsee_app *a, *n;
++
++	misc_deregister(&qsee_misc);
++	wqsee_ion_exit();
++	mutex_lock(&qsee_lock);
++	list_for_each_entry_safe(a, n, &apps, list) {
++		if (a->keep) {
++			list_del(&a->list);
++			kfree(a);
++			continue;
++		}
++		a->refs = 1;
++		app_put(a);
++	}
++	mutex_unlock(&qsee_lock);
++	platform_device_unregister(pdev);
++}
++
++module_init(wqsee_init);
++module_exit(wqsee_exit);
++MODULE_DESCRIPTION("Qualcomm QSEE trusted apps through a vendor-compatible /dev/qseecom");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/misc/wildos-qsee/ion.c b/drivers/misc/wildos-qsee/ion.c
+new file mode 100644
+index 0000000..f918150
+--- /dev/null
++++ b/drivers/misc/wildos-qsee/ion.c
+@@ -0,0 +1,313 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * /dev/ion for the vendor's 2021 userspace (libQSEEComAPI, the Goodix CA and
++ * HAL), which allocates its TrustZone buffers with the old handle-based ION
++ * ABI that mainline dropped: ION_IOC_ALLOC returns a handle, ION_IOC_MAP or
++ * ION_IOC_SHARE turns it into a dma-buf fd to mmap, ION_IOC_FREE drops it.
++ * Every heap is served from the same place, contiguous memory our qseecom
++ * can hand to TrustZone by physical address; nothing else uses this device.
++ */
++
++#include <linux/dma-buf.h>
++#include <linux/dma-mapping.h>
++#include <linux/fs.h>
++#include <linux/idr.h>
++#include <linux/miscdevice.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++#include <linux/uaccess.h>
++
++#include "qsee.h"
++
++struct ion_allocation_data {
++	__u64 len;
++	__u64 align;
++	__u32 heap_id_mask;
++	__u32 flags;
++	__s32 handle;
++};
++
++struct ion_fd_data {
++	__s32 handle;
++	__s32 fd;
++};
++
++struct ion_handle_data {
++	__s32 handle;
++};
++
++struct ion_custom_data {
++	__u32 cmd;
++	unsigned long arg;
++};
++
++#define ION_IOC_MAGIC	'I'
++#define ION_IOC_ALLOC	_IOWR(ION_IOC_MAGIC, 0, struct ion_allocation_data)
++#define ION_IOC_FREE	_IOWR(ION_IOC_MAGIC, 1, struct ion_handle_data)
++#define ION_IOC_MAP	_IOWR(ION_IOC_MAGIC, 2, struct ion_fd_data)
++#define ION_IOC_SHARE	_IOWR(ION_IOC_MAGIC, 4, struct ion_fd_data)
++#define ION_IOC_IMPORT	_IOWR(ION_IOC_MAGIC, 5, struct ion_fd_data)
++#define ION_IOC_CUSTOM	_IOWR(ION_IOC_MAGIC, 6, struct ion_custom_data)
++#define ION_IOC_SYNC	_IOWR(ION_IOC_MAGIC, 7, struct ion_fd_data)
++
++/* One open /dev/ion: its handles, each holding a reference to a dma-buf. */
++struct wion_client {
++	struct mutex lock;
++	struct idr handles;
++};
++
++static const struct dma_buf_ops wion_dmabuf_ops;
++
++static void wion_release(struct dma_buf *dmabuf)
++{
++	struct wqsee_buf *b = dmabuf->priv;
++
++	dma_free_coherent(b->dev, b->size, b->vaddr, b->phys);
++	kfree(b);
++}
++
++static int wion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
++{
++	struct wqsee_buf *b = dmabuf->priv;
++
++	return dma_mmap_coherent(b->dev, vma, b->vaddr, b->phys, b->size);
++}
++
++static int wion_vmap(struct dma_buf *dmabuf, struct iosys_map *map)
++{
++	struct wqsee_buf *b = dmabuf->priv;
++
++	iosys_map_set_vaddr(map, b->vaddr);
++	return 0;
++}
++
++/* Only this driver and our qseecom touch these buffers, by physical address,
++ * so attaching other devices is refused rather than half supported. */
++static int wion_attach(struct dma_buf *dmabuf, struct dma_buf_attachment *att)
++{
++	return -EPERM;
++}
++
++/* dma_buf_export() insists on these; with attaching refused they never run. */
++static struct sg_table *wion_map(struct dma_buf_attachment *att,
++				 enum dma_data_direction dir)
++{
++	return ERR_PTR(-EPERM);
++}
++
++static void wion_unmap(struct dma_buf_attachment *att, struct sg_table *sgt,
++		       enum dma_data_direction dir)
++{
++}
++
++static const struct dma_buf_ops wion_dmabuf_ops = {
++	.attach = wion_attach,
++	.map_dma_buf = wion_map,
++	.unmap_dma_buf = wion_unmap,
++	.release = wion_release,
++	.mmap = wion_mmap,
++	.vmap = wion_vmap,
++};
++
++struct wqsee_buf *wqsee_buf_get(int fd, struct dma_buf **out)
++{
++	struct dma_buf *dmabuf = dma_buf_get(fd);
++
++	if (IS_ERR(dmabuf))
++		return NULL;
++	if (dmabuf->ops != &wion_dmabuf_ops) {
++		dma_buf_put(dmabuf);
++		return NULL;
++	}
++	*out = dmabuf;
++	return dmabuf->priv;
++}
++
++void wqsee_buf_put(struct dma_buf *dmabuf)
++{
++	dma_buf_put(dmabuf);
++}
++
++static struct dma_buf *wion_alloc(size_t len)
++{
++	DEFINE_DMA_BUF_EXPORT_INFO(exp);
++	struct dma_buf *dmabuf;
++	struct wqsee_buf *b;
++
++	if (!len || len > SZ_64M)
++		return ERR_PTR(-EINVAL);
++	b = kzalloc(sizeof(*b), GFP_KERNEL);
++	if (!b)
++		return ERR_PTR(-ENOMEM);
++	b->dev = wqsee_dev;
++	b->size = PAGE_ALIGN(len);
++	b->vaddr = dma_alloc_coherent(b->dev, b->size, &b->phys, GFP_KERNEL);
++	if (!b->vaddr) {
++		kfree(b);
++		return ERR_PTR(-ENOMEM);
++	}
++	exp.ops = &wion_dmabuf_ops;
++	exp.size = b->size;
++	exp.flags = O_RDWR;
++	exp.priv = b;
++	dmabuf = dma_buf_export(&exp);
++	if (IS_ERR(dmabuf)) {
++		dma_free_coherent(b->dev, b->size, b->vaddr, b->phys);
++		kfree(b);
++	}
++	return dmabuf;
++}
++
++static long wion_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
++{
++	struct wion_client *c = file->private_data;
++	void __user *uarg = (void __user *)arg;
++	struct dma_buf *dmabuf;
++	int ret;
++
++	switch (cmd) {
++	case ION_IOC_ALLOC: {
++		struct ion_allocation_data d;
++
++		if (copy_from_user(&d, uarg, sizeof(d)))
++			return -EFAULT;
++		dmabuf = wion_alloc(d.len);
++		if (IS_ERR(dmabuf))
++			return PTR_ERR(dmabuf);
++		mutex_lock(&c->lock);
++		ret = idr_alloc(&c->handles, dmabuf, 1, 0, GFP_KERNEL);
++		mutex_unlock(&c->lock);
++		if (ret < 0) {
++			dma_buf_put(dmabuf);
++			return ret;
++		}
++		d.handle = ret;
++		if (copy_to_user(uarg, &d, sizeof(d)))
++			return -EFAULT;
++		return 0;
++	}
++	case ION_IOC_FREE: {
++		struct ion_handle_data d;
++
++		if (copy_from_user(&d, uarg, sizeof(d)))
++			return -EFAULT;
++		mutex_lock(&c->lock);
++		dmabuf = idr_remove(&c->handles, d.handle);
++		mutex_unlock(&c->lock);
++		if (!dmabuf)
++			return -EINVAL;
++		dma_buf_put(dmabuf);
++		return 0;
++	}
++	case ION_IOC_MAP:
++	case ION_IOC_SHARE: {
++		struct ion_fd_data d;
++
++		if (copy_from_user(&d, uarg, sizeof(d)))
++			return -EFAULT;
++		mutex_lock(&c->lock);
++		dmabuf = idr_find(&c->handles, d.handle);
++		if (dmabuf)
++			get_dma_buf(dmabuf);
++		mutex_unlock(&c->lock);
++		if (!dmabuf)
++			return -EINVAL;
++		ret = dma_buf_fd(dmabuf, O_CLOEXEC);
++		if (ret < 0) {
++			dma_buf_put(dmabuf);
++			return ret;
++		}
++		d.fd = ret;
++		if (copy_to_user(uarg, &d, sizeof(d)))
++			return -EFAULT;
++		return 0;
++	}
++	case ION_IOC_IMPORT: {
++		struct ion_fd_data d;
++
++		if (copy_from_user(&d, uarg, sizeof(d)))
++			return -EFAULT;
++		dmabuf = dma_buf_get(d.fd);
++		if (IS_ERR(dmabuf))
++			return PTR_ERR(dmabuf);
++		if (dmabuf->ops != &wion_dmabuf_ops) {
++			dma_buf_put(dmabuf);
++			return -EINVAL;
++		}
++		mutex_lock(&c->lock);
++		ret = idr_alloc(&c->handles, dmabuf, 1, 0, GFP_KERNEL);
++		mutex_unlock(&c->lock);
++		if (ret < 0) {
++			dma_buf_put(dmabuf);
++			return ret;
++		}
++		d.handle = ret;
++		if (copy_to_user(uarg, &d, sizeof(d)))
++			return -EFAULT;
++		return 0;
++	}
++	/* Cache maintenance: the memory is uncached, there is nothing to do. */
++	case ION_IOC_SYNC:
++	case ION_IOC_CUSTOM:
++		return 0;
++	}
++	return -ENOTTY;
++}
++
++static int wion_open(struct inode *inode, struct file *file)
++{
++	struct wion_client *c = kzalloc(sizeof(*c), GFP_KERNEL);
++
++	if (!c)
++		return -ENOMEM;
++	mutex_init(&c->lock);
++	idr_init(&c->handles);
++	file->private_data = c;
++	return 0;
++}
++
++static int wion_put_one(int id, void *p, void *data)
++{
++	dma_buf_put(p);
++	return 0;
++}
++
++static int wion_close(struct inode *inode, struct file *file)
++{
++	struct wion_client *c = file->private_data;
++
++	idr_for_each(&c->handles, wion_put_one, NULL);
++	idr_destroy(&c->handles);
++	kfree(c);
++	return 0;
++}
++
++static const struct file_operations wion_fops = {
++	.owner = THIS_MODULE,
++	.open = wion_open,
++	.release = wion_close,
++	.unlocked_ioctl = wion_ioctl,
++	.compat_ioctl = compat_ptr_ioctl,
++};
++
++static struct miscdevice wion_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "ion",
++	.fops = &wion_fops,
++	.mode = 0660,
++};
++
++int wqsee_ion_init(struct device *parent)
++{
++	wion_misc.parent = parent;
++	return misc_register(&wion_misc);
++}
++
++void wqsee_ion_exit(void)
++{
++	misc_deregister(&wion_misc);
++}
++
++MODULE_IMPORT_NS("DMA_BUF");
+diff --git a/drivers/misc/wildos-qsee/qsee.h b/drivers/misc/wildos-qsee/qsee.h
+new file mode 100644
+index 0000000..28a081a
+--- /dev/null
++++ b/drivers/misc/wildos-qsee/qsee.h
+@@ -0,0 +1,31 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef WILDOS_QSEE_H
++#define WILDOS_QSEE_H
++
++#include <linux/device.h>
++#include <linux/dma-buf.h>
++#include <linux/types.h>
++
++/*
++ * A buffer handed out by the /dev/ion compat device: physically contiguous,
++ * below 4 GiB (the 32-bit modfd commands carry 32-bit addresses) and mapped
++ * uncached, so neither side needs the cache maintenance the vendor driver
++ * did around every TrustZone call.
++ */
++struct wqsee_buf {
++	struct device *dev;
++	void *vaddr;
++	dma_addr_t phys;
++	size_t size;
++};
++
++extern struct device *wqsee_dev;
++
++int wqsee_ion_init(struct device *parent);
++void wqsee_ion_exit(void);
++
++/* The buffer behind a dma-buf fd, if /dev/ion made it. */
++struct wqsee_buf *wqsee_buf_get(int fd, struct dma_buf **dmabuf);
++void wqsee_buf_put(struct dma_buf *dmabuf);
++
++#endif

@@ -1,0 +1,33 @@
+[Unit]
+Description=Wild OS phone link (pairing, presence and the encrypted link to the paired PC)
+After=dbus.service bluetooth.service NetworkManager.service
+
+[Service]
+Type=dbus
+BusName=org.wildos.Link
+ExecStart=/usr/libexec/wildos/wildos-link --type phone
+User=wildos-link
+Group=wildos-link
+# Its keys are a 0600 file here: a system service has no Secret Service.
+StateDirectory=wildos-link
+StateDirectoryMode=0700
+Restart=on-failure
+# Bluetooth LE for discovery and pairing, IP for the TLS link and the USB
+# network, D-Bus for everything else. Nothing more.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_BLUETOOTH AF_NETLINK
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

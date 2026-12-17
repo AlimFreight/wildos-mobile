@@ -1,0 +1,24 @@
+#!/bin/sh
+# Restarts the phone after a kernel oops, once the oops is safely on flash.
+#
+# An oops can leave a lock held, and on 2026-11-26 the phone froze for good
+# on its third one. panic_on_oops would restart it, but a panic stops
+# everything at once, before the journal writes the oops out, and ramoops
+# does not survive a restart on this phone (checked 2026-11-27), so the
+# oops would be lost. Here the oops reaches the journal first: this waits
+# for it in the kernel log, syncs the journal and the disks, and then
+# restarts through sysrq, which needs nothing else to still work.
+journalctl -k -f -n 0 -o cat --no-pager |
+while read -r line; do
+    case "$line" in
+        *"Internal error: Oops"*|*"kernel BUG at"*)
+            echo "kernel oops, restarting in 5 s: $line"
+            # Let the rest of the report (registers, call trace) arrive.
+            sleep 3
+            journalctl --sync
+            echo s > /proc/sysrq-trigger
+            sleep 2
+            echo b > /proc/sysrq-trigger
+            ;;
+    esac
+done

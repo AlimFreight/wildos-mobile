@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+
+# CONFIG_NATIVE would build for the build machine's CPU; packages must run on
+# any CPU of the target architecture.
+HM_FLAGS = CONFIG_NATIVE=false CONFIG_WERROR=false CC=$(DEB_HOST_GNU_TYPE)-gcc CXX=$(DEB_HOST_GNU_TYPE)-g++
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) -C src VARIANT=default $(HM_FLAGS)
+	$(MAKE) -C src VARIANT=light $(HM_FLAGS)
+
+override_dh_auto_install:
+	install -D -m 0644 src/out/libhardened_malloc.so \
+		debian/hardened-malloc/usr/lib/hardened_malloc/libhardened_malloc.so
+	install -D -m 0644 src/out-light/libhardened_malloc-light.so \
+		debian/hardened-malloc/usr/lib/hardened_malloc/libhardened_malloc-light.so
+
+override_dh_auto_clean:
+	rm -rf src/out src/out-light
+
+override_dh_auto_test:

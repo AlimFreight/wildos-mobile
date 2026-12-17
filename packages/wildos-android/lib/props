@@ -1,0 +1,78 @@
+#!/bin/sh
+# The Android container's graphics, before each start. `waydroid init` and
+# `waydroid upgrade` write their own GPU properties back, so they are set
+# here every time rather than once.
+#
+# The GPU: the container's own Mesa does not know the Pixel 6's Mali-G78,
+# and without it SurfaceFlinger aborted ("output buffer not gpu writeable").
+# gpu-patch makes a copy of that Mesa that does, which Waydroid's vendor
+# overlay lays over the image's own; tile CRCs stay off, as on the host,
+# since they corrupt rendering on this GPU. Everything was drawn by the CPU
+# (SwiftShader) before, and Android apps felt slow (2026-11-28).
+# /etc/wildos/android-software-render goes back to that, and so does a
+# Mesa the patch does not fit.
+set -eu
+p=/var/lib/waydroid/waydroid_base.prop
+[ -f "$p" ] || exit 0
+img=/var/lib/waydroid/images/vendor.img
+lib=/var/lib/waydroid/overlay/vendor/lib64/libgallium_dri.so
+stamp=$lib.from
+
+gpu=false
+if [ ! -e /etc/wildos/android-software-render ] && [ -f "$img" ]; then
+    # Made again only when the image changes (an Android update).
+    want=$(stat -c '%s %Y' "$img")
+    if [ -f "$lib" ] && [ "$(cat "$stamp" 2>/dev/null)" = "$want" ]; then
+        gpu=true
+    else
+        rm -f "$lib" "$stamp"
+        mnt=$(mktemp -d)
+        if mount -o ro,loop "$img" "$mnt"; then
+            mkdir -p "${lib%/*}"
+            if /usr/libexec/wildos-android/gpu-patch "$mnt/lib64/libgallium_dri.so" "$lib"; then
+                echo "$want" > "$stamp"
+                gpu=true
+            fi
+            umount "$mnt"
+        fi
+        rmdir "$mnt"
+    fi
+fi
+
+sed -i -e '/^gralloc.gbm.device=/d' -e '/^ro.hardware.vulkan=/d' -e '/^ro.hardware.gralloc=/d' \
+    -e '/^ro.hardware.egl=/d' -e '/^debug.mesa.pan.mesa.debug=/d' "$p"
+if $gpu; then
+    {
+        echo ro.hardware.gralloc=minigbm_gbm_mesa
+        echo ro.hardware.egl=mesa
+        echo gralloc.gbm.device=/dev/dri/renderD128
+        # PAN_MESA_DEBUG=nocrc, as Mesa reads options on Android.
+        echo debug.mesa.pan.mesa.debug=nocrc
+    } >> "$p"
+else
+    rm -f "$lib" "$stamp"
+    echo ro.hardware.gralloc=default >> "$p"
+    echo ro.hardware.egl=swiftshader >> "$p"
+fi
+
+# The Pixel 6's own Android density, so Android apps are the size they are
+# on Android: 411 dp across. Left alone, Android worked out 540 (320 dp),
+# everything a third too big. Waydroid takes it from the host's getprop or
+# GRID_UNIT_PX, neither of which this phone has.
+sed -i '/^ro.sf.lcd_density=/d' "$p"
+echo ro.sf.lcd_density=420 >> "$p"
+
+# No boot animation: Waydroid shows it as a window of its own, a black
+# screen for the 20 s Android takes to start, over the launch card that
+# shows which app is coming.
+sed -i '/^debug.sf.nobootanimation=/d' "$p"
+echo debug.sf.nobootanimation=1 >> "$p"
+
+# Phone windows, not desktop ones. With multi-window on at boot, Waydroid's
+# init mounts pc.xml (android.software.pc) and Android opens every app as a
+# small floating window that ignores the size the compositor gives it. An
+# empty one in Waydroid's own overlay of /system keeps apps full screen,
+# each still its own window.
+x=/var/lib/waydroid/overlay/system/etc/hidden_xml/pc.xml
+mkdir -p "${x%/*}"
+echo '<?xml version="1.0" encoding="utf-8"?><permissions/>' > "$x"

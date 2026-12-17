@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Pixel 6 sensor hub probe: talks to Google's USF sensor framework on the
+AoC over /dev/acd-com.google.usf, to prove the accelerometer route before
+any daemon is packaged. Protocol as reverse engineered by
+pixel6-mainline-nura (main/oriole-sensors/README.md); this is our own
+client for it. Read README.md next to this file first.
+
+    usf-probe check                  what is in place, touches nothing
+    usf-probe services               AoC service list (sysfs)
+    usf-probe list                   sensors the hub offers (empty until the registry is loaded)
+    usf-probe load-registry [-n]     load the sensor registry, as the stock HAL does at boot
+    usf-probe stream NAME [-s 10] [-p 100]
+                                     sample one sensor and print it
+    usf-probe rotate [-s 30]         accelerometer to iio-sensor-proxy orientation strings
+    usf-probe raw [-s 10]            hex dump of every message, for anything new
+
+Only `load-registry` and the sampling commands send anything to the AoC,
+and none of it outlives the AoC's next restart. Run as root.
+"""
+import argparse
+import glob
+import math
+import os
+import select
+import struct
+import sys
+import time
+
+DEV = "/dev/acd-com.google.usf"
+SENSOR_MGR_UUID = bytes.fromhex("6b31cbf0744a14a1d4e8ae8a3e09fc4d")
+REGISTRY_UUID = bytes.fromhex("d76a14cc264deea1c6406f8b461682c0")
+
+MSG_REQ, MSG_RESP, MSG_FRAG, MSG_EVENT, MSG_SAMPLE = 1, 2, 3, 5, 9
+REQ_GET_SERVER, REQ_SENSOR_INFO, REQ_SENSOR_LIST = 3, 4, 5
+REQ_START, REQ_STOP, REQ_LOAD_SCRIPT = 8, 9, 0x18
+MODE_CONTINUOUS, MODE_ON_CHANGE = 1, 2
+
+# aoc_channel_dev carries at most 1024 bytes per message, 4 of them its own
+# channel number; anything longer goes as fragments of the whole message.
+MAX_MSG = 1000
+FRAG_CHUNK = 768
+
+REG_DIRS = ("/usr/share/firmware-wildos-oriole/sensors",
+            "/run/oriole/persist/sensors/registry")
+# The stock HAL's load order: vendor script, vendor append, then this phone's
+# factory calibration. The AoC itself skips scripts whose CDT filter does not
+# match, so only oriole's are worth sending.
+REG_ORDER = ("oriole_dvt.reg", "motion_state.reg",
+             "icp10101_baro_fac_cal.reg", "lsm6dsr_accel_fac_cal.reg",
+             "lsm6dsr_gyro_fac_cal.reg", "tmd3719_als_fac_cal.reg",
+             "tmd3719_prox_fac_cal.reg", "vd6282_rls_fac_cal.reg")
+ACCEL = "LSM6DSR Accelerometer"
+
+
+class UsfError(Exception):
+    pass
+
+
+# FlatBuffers, only what USF uses: one table per buffer with scalar and
+# [ubyte] fields. Nested messages travel as [ubyte] holding a whole buffer.
+_KIND = {"i32": ("<i", 4), "u32": ("<I", 4), "i64": ("<q", 8), "f32": ("<f", 4)}
+
+
+def fb(fields):
+    fields = sorted(fields)
+    nslots = fields[-1][0] + 1 if fields else 0
+    vt_size = 4 + 2 * nslots
+    tpos = 4 + vt_size
+    tpos += -tpos % 8
+    inline, slot, vecs = bytearray(), {}, []
+    for idx, kind, val in fields:
+        size = 4 if kind == "bytes" else _KIND[kind][1]
+        inline += b"\0" * (-(4 + len(inline)) % size)
+        slot[idx] = 4 + len(inline)
+        if kind == "bytes":
+            vecs.append((slot[idx], bytes(val)))
+            inline += b"\0" * 4
+        else:
+            inline += struct.pack(_KIND[kind][0], val)
+    tsize = 4 + len(inline)
+    buf = bytearray(tpos + tsize)
+    struct.pack_into("<I", buf, 0, tpos)
+    struct.pack_into("<HH", buf, 4, vt_size, tsize)
+    for i in range(nslots):
+        struct.pack_into("<H", buf, 8 + 2 * i, slot.get(i, 0))
+    struct.pack_into("<i", buf, tpos, tpos - 4)
+    buf[tpos + 4:] = inline
+    for off, data in vecs:
+        # Vector data 8-aligned, so a nested buffer's i64 fields stay aligned.
+        buf += b"\0" * ((4 - len(buf)) % 8)
+        vpos = len(buf)
+        buf += struct.pack("<I", len(data)) + data
+        struct.pack_into("<I", buf, tpos + off, vpos - (tpos + off))
+    buf += b"\0" * (-len(buf) % 4)
+    return bytes(buf)
+
+
+class Table:
+    def __init__(self, buf):
+        self.b = buf
+        self.p = struct.unpack_from("<I", buf, 0)[0]
+        self.vt = self.p - struct.unpack_from("<i", buf, self.p)[0]
+        self.vts = struct.unpack_from("<H", buf, self.vt)[0]
+
+    def _off(self, i):
+        o = 4 + 2 * i
+        return struct.unpack_from("<H", self.b, self.vt + o)[0] if o < self.vts else 0
+
+    def scalar(self, i, kind="i32", default=None):
+        o = self._off(i)
+        return struct.unpack_from(_KIND[kind][0], self.b, self.p + o)[0] if o else default
+
+    def vec(self, i):
+        o = self._off(i)
+        if not o:
+            return None
+        at = self.p + o
+        vp = at + struct.unpack_from("<I", self.b, at)[0]
+        n = struct.unpack_from("<I", self.b, vp)[0]
+        return self.b[vp + 4:vp + 4 + n]
+
+    def u32s(self, i):
+        # A [uint] vector's length counts elements, not bytes.
+        o = self._off(i)
+        if not o:
+            return []
+        at = self.p + o
+        vp = at + struct.unpack_from("<I", self.b, at)[0]
+        n = struct.unpack_from("<I", self.b, vp)[0]
+        return list(struct.unpack_from(f"<{n}I", self.b, vp + 4))
+
+    def string(self, i):
+        v = self.vec(i)
+        return None if v is None else v.split(b"\0", 1)[0].decode(errors="replace")
+
+
+def samples(payload):
+    """u32 1, u32 0, u32 handle, u16 sensor type, u8 count, u8 value bytes,
+    then per sample u64 AoC timestamp and the f32 values."""
+    _, _, handle = struct.unpack_from("<III", payload, 0)
+    stype, count, size = struct.unpack_from("<HBB", payload, 12)
+    out, pos = [], 16
+    for _ in range(count):
+        if pos + 8 + size > len(payload):
+            break
+        ts = struct.unpack_from("<Q", payload, pos)[0]
+        out.append((handle, stype, ts, struct.unpack_from(f"<{size // 4}f", payload, pos + 8)))
+        pos += 8 + size
+    return out
+
+
+class Usf:
+    def __init__(self, dev=DEV, trace=False):
+        self.fd = os.open(dev, os.O_RDWR | os.O_CLOEXEC)
+        self.rid = int(time.time()) & 0xffff
+        self.trace = trace
+        self.backlog = []
+        self.frag = None
+
+    def close(self):
+        os.close(self.fd)
+
+    def _write(self, msg):
+        if self.trace:
+            print(f">> {len(msg)} {msg.hex()}")
+        os.write(self.fd, msg)
+
+    def send(self, msg):
+        if len(msg) <= MAX_MSG:
+            self._write(msg)
+            return
+        for off in range(0, len(msg), FRAG_CHUNK):
+            f = fb([(0, "i32", 1), (1, "i32", len(msg)), (2, "i32", off),
+                    (3, "bytes", msg[off:off + FRAG_CHUNK])])
+            self._write(fb([(0, "u32", MSG_FRAG), (1, "bytes", f)]))
+
+    def recv(self, timeout):
+        end = time.monotonic() + timeout
+        while True:
+            r, _, _ = select.select([self.fd], [], [], max(0.0, end - time.monotonic()))
+            if not r:
+                return None
+            d = os.read(self.fd, 1024)
+            if self.trace:
+                print(f"<< {len(d)} {d.hex()}")
+            m = Table(d)
+            if m.scalar(0, "u32", 0) != MSG_FRAG:
+                return d
+            f = Table(m.vec(1))
+            total, off, chunk = f.scalar(1), f.scalar(2, default=0), f.vec(3)
+            if off == 0:
+                self.frag = bytearray()
+            if self.frag is None or off != len(self.frag):
+                self.frag = None
+                continue
+            self.frag += chunk
+            if len(self.frag) >= total:
+                d, self.frag = bytes(self.frag[:total]), None
+                return d
+
+    def request(self, req, server, payload=None, timeout=5.0):
+        self.rid = (self.rid + 1) & 0x7fffffff
+        f = [(0, "i32", req), (1, "i32", self.rid), (2, "i32", server)]
+        if payload is not None:
+            f.append((3, "bytes", payload))
+        self.send(fb([(0, "u32", MSG_REQ), (1, "bytes", fb(f))]))
+        end = time.monotonic() + timeout
+        while True:
+            d = self.recv(end - time.monotonic())
+            if d is None:
+                raise UsfError(f"no answer to request {req} on server {server}")
+            m = Table(d)
+            if m.scalar(0, "u32", 0) != MSG_RESP:
+                self.backlog.append(d)
+                continue
+            r = Table(m.vec(1))
+            if r.scalar(1) != self.rid:
+                continue
+            p = r.vec(3)
+            return r.scalar(2, default=0), (Table(p) if p else None)
+
+    def server(self, uuid):
+        st, p = self.request(REQ_GET_SERVER, 1, fb([(0, "bytes", uuid)]))
+        if st or p is None:
+            raise UsfError(f"GET_SERVER {uuid.hex()} failed, status {st}")
+        return p.scalar(0)
+
+    def sensors(self):
+        st, p = self.request(REQ_SENSOR_LIST, self.server(SENSOR_MGR_UUID))
+        return p.u32s(0) if p else []
+
+    def info(self, sid):
+        st, p = self.request(REQ_SENSOR_INFO, sid)
+        if st or p is None:
+            return None
+        return {"id": sid, "name": p.string(0), "type": p.scalar(1),
+                "range": p.scalar(2, "f32"), "min_ns": p.scalar(3, "i64"),
+                "max_ns": p.scalar(6, "i64"), "resolution": p.scalar(9, "f32"),
+                "path": p.string(10)}
+
+    def find(self, name):
+        for sid in self.sensors():
+            i = self.info(sid)
+            if i and i["name"] == name:
+                return sid
+        return None
+
+    def start(self, sid, mode, period_ns, latency_ns=0):
+        p = fb([(0, "i32", mode), (1, "i64", period_ns), (2, "i64", latency_ns)])
+        st, r = self.request(REQ_START, sid, p)
+        if st or r is None:
+            raise UsfError(f"START_SAMPLING on sensor {sid} failed, status {st}")
+        return r.scalar(0)
+
+    def stop(self, sid, handle):
+        return self.request(REQ_STOP, sid, fb([(0, "i32", handle)]))[0]
+
+    def next_samples(self, timeout):
+        d = self.backlog.pop(0) if self.backlog else self.recv(timeout)
+        if d is None:
+            return []
+        m = Table(d)
+        return samples(m.vec(1)) if m.scalar(0, "u32", 0) == MSG_SAMPLE else []
+
+
+def read(path, default=None):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def aoc_dir():
+    # A recursive glob follows sysfs's symlink loops and never finishes.
+    hits = (glob.glob("/sys/devices/platform/19000000.aoc") +
+            glob.glob("/sys/devices/platform/*/19000000.aoc"))
+    return hits[0] if hits else None
+
+
+def cdt():
+    """product<<16 | stage<<12 | major<<8 | minor<<4 | variant, from the
+    stock bootloader's /chosen/plat, which our U-Boot copies across."""
+    base = "/sys/firmware/devicetree/base/chosen/plat/"
+
+    def item(n):
+        v = read(base + n)
+        if v is None:
+            raise UsfError(f"{base}{n} missing: is the bootloader's /chosen copied?")
+        return struct.unpack(">I", v[:4])[0]
+    return (item("product") << 16 | item("stage") << 12 | item("major") << 8 |
+            item("minor") << 4 | item("variant"))
+
+
+def mlb():
+    v = read("/sys/firmware/devicetree/base/chosen/config/pcbcfg", b"")
+    s = v.split(b"\0", 1)[0].decode(errors="replace")
+    try:
+        return int(s[3:]) if s.startswith("MLB") else -1
+    except ValueError:
+        return -1
+
+
+def rail(name):
+    for d in glob.glob("/sys/class/regulator/regulator.*"):
+        if read(d + "/name", b"").strip().decode() == name:
+            return read(d + "/state", b"?").strip().decode()
+    return "absent"
+
+
+def owner_class():
+    """aoc_char and aoc_chan both name their nodes acd-<service>; only
+    aoc_chan's speaks the channel protocol USF needs."""
+    for cls in ("aoc_chan", "aoc_char"):
+        if os.path.exists(f"/sys/class/{cls}/acd-com.google.usf"):
+            return cls
+    return None
+
+
+def cmd_check(a):
+    ok = True
+
+    def say(good, what):
+        nonlocal ok
+        ok &= good
+        print(("ok    " if good else "FAIL  ") + what)
+
+    mods = {m: os.path.isdir(f"/sys/module/{m}") for m in
+            ("aoc_core", "aoc_channel_dev", "aoc_char_dev", "aoc_control_dev")}
+    say(mods["aoc_core"], "aoc_core loaded")
+    say(mods["aoc_channel_dev"], "aoc_channel_dev loaded (modprobe aoc_channel_dev)")
+    aoc = aoc_dir()
+    say(aoc is not None, f"AoC device in sysfs: {aoc}")
+    if aoc:
+        fw = read(aoc + "/firmware", b"?").strip().decode(errors="replace")
+        rev = read(aoc + "/revision", b"").strip().decode(errors="replace")
+        rc = read(aoc + "/restart_count", b"?").strip().decode()
+        print(f"      firmware {fw}, revision {rev or '(not online)'}, restarts {rc}")
+        svc = read(aoc + "/services", b"").decode(errors="replace")
+        usf = [l.strip() for l in svc.splitlines() if "usf" in l or "chre" in l]
+        say(bool(usf), "AoC offers USF services: " + (", ".join(usf) or "none (firmware not online?)"))
+    cls = owner_class()
+    say(cls == "aoc_chan", f"{DEV} owned by {cls or 'nobody'}"
+        + (" (aoc_char took it: load aoc_channel_dev before aoc_char_dev)" if cls == "aoc_char" else ""))
+    for r in ("vdd_sensors", "vdd_prox"):
+        st = rail(r)
+        say(st == "enabled", f"rail {r}: {st}"
+            + ("" if st == "enabled" else " (echo 1 > <aoc>/sensor_power_enable)"))
+    try:
+        c = cdt()
+        say(c == 0x36100, f"CDT 0x{c:x} (oriole is 0x36100), MLB {mlb()}")
+    except UsfError as e:
+        say(False, str(e))
+    for name in REG_ORDER:
+        path = next((f"{d}/{name}" for d in REG_DIRS if os.path.exists(f"{d}/{name}")), None)
+        must = name in ("oriole_dvt.reg", "lsm6dsr_accel_fac_cal.reg")
+        if path or must:
+            say(path is not None, f"registry {name}: {path or 'missing'}")
+        else:
+            print(f"      registry {name}: missing (optional)")
+    proxies = [p for p in ("iio-sensor-proxy",) if os.system(f"systemctl -q is-active {p}") == 0]
+    print(f"      iio-sensor-proxy active: {'yes' if proxies else 'no'}")
+    print(f"      iio devices: {len(glob.glob('/sys/bus/iio/devices/iio:device*'))}")
+    return 0 if ok else 1
+
+
+def cmd_services(a):
+    aoc = aoc_dir()
+    if not aoc:
+        print("no AoC device in sysfs")
+        return 1
+    sys.stdout.write(read(aoc + "/services", b"(no services attribute)\n").decode(errors="replace"))
+    return 0
+
+
+def cmd_list(a):
+    u = Usf(trace=a.trace)
+    ids = u.sensors()
+    if not ids:
+        print("no sensors: the registry is not loaded (usf-probe load-registry)")
+        return 1
+    for sid in ids:
+        i = u.info(sid)
+        if i:
+            print(f"{sid:4} type {i['type']:3} {i['name']!r:42} range {i['range']} "
+                  f"period {i['min_ns']}..{i['max_ns']} ns  {i['path']}")
+    return 0
+
+
+def cmd_load(a):
+    scripts = []
+    for name in REG_ORDER:
+        path = next((f"{d}/{name}" for d in REG_DIRS if os.path.exists(f"{d}/{name}")), None)
+        print(f"{name}: {path or 'not found, skipped'}")
+        if path:
+            scripts.append(path)
+    c, m = cdt(), mlb()
+    print(f"CDT 0x{c:x}, MLB {m}")
+    if a.dry_run:
+        return 0
+    u = Usf(trace=a.trace)
+    if u.sensors():
+        print("registry already loaded")
+        return 0
+    rs = u.server(REGISTRY_UUID)
+    print(f"registry server {rs}")
+    for path in scripts + [None]:
+        # The closing "loaded=1" is what tells the hub to probe its sensors.
+        text = (read(path) if path else b"+/\nloaded=1\n") + b"\0"
+        st, _ = u.request(REQ_LOAD_SCRIPT, rs,
+                          fb([(0, "bytes", text), (1, "i32", c), (2, "i32", m)]), timeout=8)
+        print(f"  {path or '/ loaded=1'}: status {st}")
+        if st:
+            return 1
+    for _ in range(50):
+        ids = u.sensors()
+        if ids:
+            print(f"{len(ids)} sensors")
+            return 0
+        time.sleep(0.1)
+    print("registry loaded but no sensors appeared: check rails and dmesg")
+    return 1
+
+
+def stream(u, name, seconds, period_ms, mode, show):
+    sid = u.find(name)
+    if sid is None:
+        raise UsfError(f"no sensor named {name!r} (usf-probe list)")
+    h = u.start(sid, mode, period_ms * 1000000)
+    print(f"{name}: sensor {sid}, handle {h}")
+    end = time.monotonic() + seconds
+    n = 0
+    try:
+        while time.monotonic() < end:
+            for handle, stype, ts, vals in u.next_samples(end - time.monotonic()):
+                if handle == h:
+                    n += 1
+                    show(ts, vals)
+    finally:
+        u.stop(sid, h)
+    print(f"{n} samples in {seconds} s")
+    return 0 if n else 1
+
+
+def cmd_stream(a):
+    u = Usf(trace=a.trace)
+    mode = MODE_ON_CHANGE if a.on_change else MODE_CONTINUOUS
+    return stream(u, a.name, a.seconds, a.period_ms, mode,
+                  lambda ts, v: print(f"{ts:>16} " + " ".join(f"{x:10.4f}" for x in v)))
+
+
+# Android sensor frame: x to the right edge, y to the top edge, z out of the
+# screen, and the value is the reaction to gravity, so upright reads +g on y.
+def orientation(prev, x, y, z):
+    if math.sqrt(x * x + y * y + z * z) < 3.0:
+        return prev
+    up = math.degrees(math.atan2(y, math.hypot(x, z)))
+    side = math.degrees(math.atan2(x, math.hypot(y, z)))
+    if abs(up) > 35 and abs(side) > 35:
+        return prev
+    if abs(up) > 35:
+        return "normal" if up > 0 else "bottom-up"
+    if abs(side) > 35:
+        return "right-up" if side > 0 else "left-up"
+    return prev
+
+
+def cmd_rotate(a):
+    u = Usf(trace=a.trace)
+    state = {"o": "undefined", "t": 0.0}
+
+    def show(ts, v):
+        x, y, z = v[:3]
+        o = orientation(state["o"], x, y, z)
+        now = time.monotonic()
+        if o != state["o"] or now - state["t"] > 1.0:
+            print(f"{o:10} x {x:7.2f} y {y:7.2f} z {z:7.2f} |g| {math.sqrt(x*x+y*y+z*z):5.2f}")
+            state["o"], state["t"] = o, now
+    return stream(u, ACCEL, a.seconds, 100, MODE_CONTINUOUS, show)
+
+
+def cmd_raw(a):
+    u = Usf(trace=True)
+    end = time.monotonic() + a.seconds
+    while time.monotonic() < end:
+        u.recv(end - time.monotonic())
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("-t", "--trace", action="store_true", help="hex dump every message")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("check").set_defaults(fn=cmd_check)
+    sub.add_parser("services").set_defaults(fn=cmd_services)
+    sub.add_parser("list").set_defaults(fn=cmd_list)
+    p = sub.add_parser("load-registry")
+    p.add_argument("-n", "--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_load)
+    p = sub.add_parser("stream")
+    p.add_argument("name")
+    p.add_argument("-s", "--seconds", type=float, default=10)
+    p.add_argument("-p", "--period-ms", type=int, default=100)
+    p.add_argument("--on-change", action="store_true", help="for proximity and other on-change sensors")
+    p.set_defaults(fn=cmd_stream)
+    p = sub.add_parser("rotate")
+    p.add_argument("-s", "--seconds", type=float, default=30)
+    p.set_defaults(fn=cmd_rotate)
+    p = sub.add_parser("raw")
+    p.add_argument("-s", "--seconds", type=float, default=10)
+    p.set_defaults(fn=cmd_raw)
+    a = ap.parse_args()
+    try:
+        sys.exit(a.fn(a))
+    except (UsfError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

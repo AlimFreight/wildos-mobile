@@ -1,0 +1,65 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+
+B = _build
+IPA_DIR = usr/lib/$(DEB_HOST_MULTIARCH)/libcamera/ipa
+
+%:
+	dh $@ --sourcedirectory=src --builddirectory=$(B)
+
+# The source is fetched fresh for every build (upstream.conf), so the patches
+# are applied here; the stamp keeps a second configure from applying twice.
+# The same pipelines as pixel6-mainline-nura, and softisp-gpu required so a
+# missing EGL never quietly drops to the CPU debayer (far too slow at the
+# IMX355's 3280x2464). The libexec path is Debian's, which libcamerify and
+# other distro tools expect.
+override_dh_auto_configure:
+	[ -e src/.wildos-patched ] || { \
+		sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+			patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+		done && touch src/.wildos-patched; }
+	dh_auto_configure -- \
+		--libexecdir=libexec/$(DEB_HOST_MULTIARCH) \
+		-Dpipelines=auto,virtual \
+		-Dsoftisp-gpu=enabled \
+		-Dv4l2=enabled \
+		-Dgstreamer=enabled \
+		-Dcam=enabled \
+		-Dqcam=disabled \
+		-Dpycamera=disabled \
+		-Dlc-compliance=disabled \
+		-Ddocumentation=disabled \
+		-Dtracing=disabled \
+		-Dlibunwind=disabled \
+		-Dlibdw=disabled \
+		-Drpi-awb-nn=disabled \
+		-Dandroid=disabled \
+		-Dtest=false \
+		-Dwerror=false
+
+override_dh_auto_test:
+
+execute_before_dh_install:
+	cp $(B)/src/apps/ipa-verify/ipa_verify debian/tmp/usr/bin/
+
+# The soft ISP looks for <sensor>.yaml next to uncalibrated.yaml.
+execute_after_dh_install:
+	install -m 0644 tuning/imx355.yaml tuning/imx386.yaml \
+		tuning/imx519.yaml tuning/imx376.yaml tuning/imx371.yaml \
+		debian/libcamera-ipa/usr/share/libcamera/ipa/simple/
+
+# Stripping changes the modules, so their signatures are made again
+# afterwards. A module whose signature does not match still works, but
+# libcamera then runs it in a separate, slower process.
+override_dh_strip:
+	dh_strip
+	MESON_INSTALL_DESTDIR_PREFIX=. src/src/ipa/ipa-sign-install.sh \
+		$(B)/src/ipa-priv-key.pem debian/libcamera-ipa/$(IPA_DIR)/ipa_*.so
+
+# An LD_PRELOAD library, not something to run.
+execute_after_dh_fixperms:
+	find debian -name v4l2-compat.so -exec chmod -x {} +
+
+override_dh_auto_clean:
+	rm -rf $(B)

@@ -1,0 +1,35 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] pinctrl: samsung: gs101: keep the digital filter for suspend to idle
+
+On suspend the alive banks switch to the analog filter, which suits deep
+sleep (the PMU watches the pins). In suspend to idle the pin controller
+still takes the interrupt itself, and with the analog filter the Pixel 6
+power key no longer woke the phone: its interrupt count did not move,
+while the PMIC's level interrupt (the RTC alarm) did wake it.
+---
+--- a/drivers/pinctrl/samsung/pinctrl-exynos.c	2026-11-24 14:51:04.597609381 +0000
++++ b/drivers/pinctrl/samsung/pinctrl-exynos.c	2026-11-24 14:51:04.598497915 +0000
+@@ -24,6 +24,7 @@
+ #include <linux/slab.h>
+ #include <linux/spinlock.h>
+ #include <linux/string_choices.h>
++#include <linux/suspend.h>
+ #include <linux/regmap.h>
+ #include <linux/err.h>
+ #include <linux/soc/samsung/exynos-pmu.h>
+@@ -938,7 +939,14 @@
+ 			 bank->name, save->eint_mask);
+ 	} else if (bank->eint_type == EINT_TYPE_WKUP) {
+ 		exynos_set_wakeup(bank);
+-		exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
++		/*
++		 * The analog filter is for deep sleep, where the PMU watches
++		 * the pins. In suspend to idle the pin controller itself must
++		 * still see a key's edge, and through the analog filter it
++		 * missed the power key on the Pixel 6.
++		 */
++		if (pm_suspend_target_state != PM_SUSPEND_TO_IDLE)
++			exynos_eint_set_filter(bank, EXYNOS_FLTCON_ANALOG);
+ 	}
+ }
+ 

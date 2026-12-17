@@ -1,0 +1,76 @@
+# The OnePlus 6T's fingerprint: OnePlus's HAL in our bridge and Qualcomm's
+# qseecomd, from the phone's own vendor partition, in a sandbox, bridged to
+# fprintd at the Pixel's socket (fprintd.service.d/wildos-fp.conf). The
+# sandbox is wildos-fp.service's, with the 6T's devices: README.md, "The
+# OnePlus 6T".
+#
+# No Restart=: a TrustZone fault resets the phone, and a stack started again
+# and again could do it again and again. A failed unit stays failed, the
+# lock screen uses the PIN, and the next boot tries again.
+[Unit]
+Description=Wild OS fingerprint (OnePlus's HAL in a sandbox, bridged to fprintd)
+Documentation=file:///usr/share/doc/wildos-fingerprint/README.md
+ConditionFirmware=device-tree-compatible(oneplus,fajita)
+ConditionPathExists=/var/lib/wildos-fp/android/root
+Requires=wildos-fp-fajita-prepare.service
+After=wildos-fp-fajita-prepare.service
+
+[Service]
+ExecStart=/usr/lib/wildos-fp/wildos-fp-fajita start
+ExecStop=/usr/lib/wildos-fp/wildos-fp-fajita stop
+ExecStopPost=/usr/lib/wildos-fp/wildos-fp-fajita cleanup
+KillMode=mixed
+TimeoutStopSec=30
+Restart=no
+
+# No network: a namespace of its own with only a loopback that is down, and
+# only Unix sockets (the bridge's) and netlink (the sensor's interrupts,
+# NETLINK protocol 25 from goodix_oneplus_fp).
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+PrivateIPC=yes
+ProtectHostname=yes
+
+# Everything read-only except the stack's state and runtime directories and
+# the bridge's three kernel attributes. persist is mounted read-write only
+# inside the runner's own mount namespace, under /run/wildos-fp/root.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wildos-fp /run/wildos-fp /run/wildos-fp-ui
+ReadWritePaths=-/sys/bus/mipi-dsi/devices/ae94000.dsi.0/hbm
+ReadWritePaths=-/sys/devices/platform/fingerprint/touch -/sys/devices/platform/fingerprint/ui_ready
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+
+# Only these devices can be opened, whatever path reaches them, on top of
+# the runner's private /dev that holds nothing else. m: the runner makes
+# the chroot's own nodes. persist: mounted, never opened by a program.
+DevicePolicy=closed
+DeviceAllow=/dev/qseecom rwm
+DeviceAllow=/dev/ion rwm
+DeviceAllow=/dev/goodix_fp rwm
+DeviceAllow=/dev/wildos-fp/touch rm
+DeviceAllow=/dev/wildos-fp/rpmb-sg rwm
+DeviceAllow=/dev/bsg/ufs-bsg0 rwm
+DeviceAllow=/dev/disk/by-partlabel/ssd rwm
+DeviceAllow=/dev/disk/by-partlabel/persist rw
+
+# The runner is root: it mounts the chroot, makes its device nodes, drops
+# the bridge to the wildos-fp user and qseecomd to its few capabilities
+# (CAP_SETPCAP for that), and signals them.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_RAWIO CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_MKNOD CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SYS_NICE CAP_IPC_LOCK
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=mnt pid net ipc uts
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @obsolete @raw-io @reboot @swap
+UMask=0077
+
+# Started by wildos-fp-fajita.timer, not at a target: see the timer.

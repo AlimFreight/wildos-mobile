@@ -1,0 +1,4 @@
+debian/org.wildos.Link.conf usr/share/dbus-1/system.d
+debian/usb-network usr/libexec/wildos
+debian/wildos-link.nft usr/lib/wildos/firewall.d/input
+debian/90-wildos-link-usb.conf usr/lib/NetworkManager/conf.d

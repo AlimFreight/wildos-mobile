@@ -1,0 +1,22 @@
+Authenticator for Wild OS
+Copyright (C) 2026 Wild OS
+Licence: GNU General Public License, version 3 or later (LICENSES/GPL-3.0-or-later.txt)
+
+It builds on:
+
+Keysmith, KDE (https://invent.kde.org/utilities/keysmith), GPL-3.0-or-later
+  src/keysmith/ holds Keysmith's base32, hmac, oath, uri and backups code
+  as published at commit c0c6f7dff4bab811ea8f7562c526cd10054e1ed2, unchanged.
+  Copyright (C) 2019-2021 Johan Ouwerkerk and the Keysmith authors.
+
+Aegis Authenticator, Beem Development (https://github.com/beemdevelopment/Aegis), GPL-3.0
+  The vault follows Aegis' documented vault format (docs/vault.md), so
+  Aegis exports open here and our exports open in Aegis. The importers for
+  Aegis, andOTP, 2FAS and Google Authenticator follow Aegis' importers, and
+  tests/data holds sample files from Aegis' tests
+  (app/src/test/resources/com/beemdevelopment/aegis/importers), at commit
+  d6f4e5925a97e4e91593f1542085eae03432a759.
+  Copyright (C) Beem Development and the Aegis contributors.
+
+Neither project endorses this app. "Aegis" and "Keysmith" are their
+projects' names and are used here only to say where the code comes from.

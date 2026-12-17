@@ -1,0 +1,42 @@
+Source: wildos-fingerprint
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-fingerprint
+Architecture: arm64
+Depends: ${misc:Depends},
+         bash,
+         coreutils,
+         diffutils,
+         fprintd,
+         kmod,
+         libfprint-2-2 (>= 1:1.94.9-1+wildos1),
+         libpam-fprintd,
+         mount,
+         pkexec,
+         polkitd,
+         python3,
+         systemd,
+         udev,
+         util-linux
+Suggests: wildos-android11-runtime
+Description: Fingerprint unlock for the Pixel 6 and OnePlus 6T in-display sensors
+ Runs Google's fingerprint HAL, Trusty KeyMint, Gatekeeper and storage proxy
+ from the owner's own factory image in a sandbox without network, as an
+ unprivileged user, with only the fingerprint devices, and bridges them to
+ fprintd through libfprint's omamobile_udfps driver. The lock screen and
+ sudo then take a finger as well as the PIN.
+ .
+ Google's files are not part of this package: tools/extract-fingerprint-vendor
+ makes them from the owner's factory image, and the services stay inert
+ until they are in /var/lib/wildos-fp/android. Nothing starts at install:
+ the first start writes Trusty's secure storage, which cannot be undone.
+ .
+ On the OnePlus 6T it runs OnePlus's HAL and Qualcomm's qseecomd the same
+ way, taken on first start from the phone's own vendor and modem partitions,
+ on Android 11's runtime from wildos-android11-runtime. Its units are
+ enabled by the 6T's image recipe.

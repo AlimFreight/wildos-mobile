@@ -1,0 +1,104 @@
+wild-store (0.1.12) trixie; urgency=medium
+
+  * Store settings, from the gear on Library: Sources as the Store Settings
+    board draws them, one row per source with Wild OS first, then Add
+    source.
+  * Add source checks the address, shows the source's title, its apps and
+    its root key fingerprint with a warning to check it against the
+    publisher's, then adds it pinned to that key.
+  * A source's page shows its address, channel, apps and fingerprint; one
+    the person added can be removed, and the sheet says the apps from it
+    stay but get no more updates.
+  * Apps from an added source say which one in their row and on their page.
+  * Android apps on Discover, after every app: Android apps itself (Get
+    downloads and sets up Android, with its progress, and can be stopped
+    and carried on later; its page explains it and has Remove), then
+    F-Droid and Aurora Store, greyed with "Needs Android apps" until
+    Android is on the phone, then Get and Open.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 13:02:00 +0000
+
+wild-store (0.1.11) trixie; urgency=medium
+
+  * Discover lists every app: the picks, then the rest A to Z under More
+    apps. It showed two, and the others were only under Categories.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 09:00:54 +0000
+
+wild-store (0.1.10) trixie; urgency=medium
+
+  * Stays upright when the phone turns.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-store (0.1.9) trixie; urgency=medium
+
+  * The Store home as the Store board: Discover, Categories, Updates
+    (with how many are waiting) and Library over a bottom bar, the tab
+    shown with a filled rounded square behind its icon. Discover keeps
+    the real catalogue (featured app, curated list, search); the Updates
+    pill is now the tab. Categories shows tiles for the categories the
+    catalogue gives, and every app while it gives none.
+  * Get is a 36 point rounded square: Get, then Installing with the
+    accent filling it as it goes, then Open in the accent.
+  * The catalogue's categories for an app are passed on when a manifest
+    has them.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 11:27:36 +0000
+
+wild-store (0.1.7) trixie; urgency=medium
+
+  * No reassurance badges: the featured card's trust chip and the
+    shield lines under app names are gone; the app page says who made it
+    as plain text, and its three facts tiles stay. A "May not fit your
+    screen" warning still shows.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:58:22 +0000
+
+wild-store (0.1.6) trixie; urgency=medium
+
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-store (0.1.5) trixie; urgency=medium
+
+  * The Wild set app icon.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-store (0.1.4) trixie; urgency=medium
+
+  * Theme foundations from the build brief: flat accent fills on the accent
+    picked in Wallpaper and style, no shadows or gradients on controls, text
+    sizes on the Phone scale, the icon line rule.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-store (0.1.3) trixie; urgency=medium
+
+  * Open starts apps in their own scope (wild-apps launch); "Runs in the
+    background" in what an app can use; a link to each version's source.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:00:00 +0000
+
+wild-store (0.1.2) trixie; urgency=medium
+
+  * Stretch overscroll on every list; pull to refresh on Updates.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 19:30:00 +0000
+
+wild-store (0.1.1) trixie; urgency=medium
+
+  * Board v3 radii through Wild.Ui 0.2.0, shared app art for apps without
+    an icon, platform apps through wild-apps.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:00:00 +0000
+
+wild-store (0.1.0) trixie; urgency=medium
+
+  * First version: store front, app pages with trust marks and permissions,
+    search, installs, updates and removal through libflatpak.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

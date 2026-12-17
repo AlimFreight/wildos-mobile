@@ -1,0 +1,128 @@
+wild-phone (0.2.15) trixie; urgency=medium
+
+  * The Phone app opens again: the SOS countdown's seconds are its own
+    property, not Item's left anchor line, which QML refuses to override.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 12:00:00 +0000
+
+wild-phone (0.2.14) trixie; urgency=medium
+
+  * Calls play at the Calls volume from Settings, set as a call connects
+    and again when it is moved during the call.
+  * Emergency location: a call to an emergency number sends where the
+    phone is to that number in Advanced Mobile Location's format (ETSI TS
+    103 625), for networks that pass it to the emergency service.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 20:30:00 +0000
+
+wild-phone (0.2.13) trixie; urgency=medium
+
+  * Emergency SOS: five seconds to cancel with an alarm, then the call, and
+    a text to the emergency contacts with where the phone is.
+  * Dial pad tones while a number is typed (Settings > Sound).
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wild-phone (0.2.12) trixie; urgency=medium
+
+  * Microphone access counts as on until it is turned off, as on Android:
+    a new phone started with calls muted.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 21:10:00 +0000
+
+wild-phone (0.2.11) trixie; urgency=medium
+
+  * org.wildos.Phone tells the phone link agent about calls
+    (CallChanged, CallState) and takes Answer, HangUp, SetMuted and
+    Dial, so the paired computer rings with the phone and handles the
+    call through it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 18:30:00 +0000
+
+wild-phone (0.2.10) trixie; urgency=medium
+
+  * Stays upright when the phone turns.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-phone (0.2.9) trixie; urgency=medium
+
+  * No circular controls: buttons, keys and icon buttons are rounded
+    squares with the corner set by their size (Theme.cornerFor). Dial keys and call.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:40:06 +0000
+
+wild-phone (0.2.8) trixie; urgency=medium
+
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-phone (0.2.7) trixie; urgency=medium
+
+  * The Wild set app icon.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-phone (0.2.6) trixie; urgency=medium
+
+  * Theme foundations from the build brief: flat accent fills on the accent
+    picked in Wallpaper and style, no shadows or gradients on controls, text
+    sizes on the Phone scale, the icon line rule.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-phone (0.2.5) trixie; urgency=medium
+
+  * SilenceRinging, Decline and RingingChanged on org.wildos.Phone, for
+    the shell's power and volume keys during an incoming call.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:00:00 +0000
+
+wild-phone (0.2.4) trixie; urgency=medium
+
+  * The emergency information page says when it opens and closes, for the
+    emulator test.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:30:00 +0000
+
+wild-phone (0.2.3) trixie; urgency=medium
+
+  * Do not disturb call exceptions from modes.conf: who rings, and repeat
+    callers.
+  * The emergency dialer shows the emergency contacts and medical
+    information from emergency.conf, and calls those contacts too.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:00:00 +0000
+
+wild-phone (0.2.2) trixie; urgency=medium
+
+  * The call window is titled "Call" (and the emergency dialer "Emergency
+    call"), which is how wild-shell lets it show over the lock screen; a
+    window that came up for a call goes again when the call ends.
+  * --demo with WILD_APP_STATE=incoming rings instead of being in a call.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:15:00 +0000
+
+wild-phone (0.2.1) trixie; urgency=medium
+
+  * --emergency: the emergency dialer for the power menu, over the lock
+    screen too. It calls emergency numbers only, with 112 ready.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:45:00 +0000
+
+wild-phone (0.2.0) trixie; urgency=medium
+
+  * Call screen from InCall board v4: the waveform follows the real loudness
+    of the call, and says who is speaking only while they are.
+  * v3 layout: timer chip, caller tile, square controls, full-width End call.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:30:00 +0000
+
+wild-phone (0.1.0) trixie; urgency=medium
+
+  * First version: dialer, in-call and incoming call screens over
+    ModemManager, with call audio through callaudiod.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

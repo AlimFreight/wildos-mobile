@@ -1,0 +1,6 @@
+# sudo with a finger first, then the password, on development images (they
+# add sudo; the phone itself has no administrator). The sudoers drop-in
+# wildos-fingerprint points sudo at this service. A finger that does not
+# match, a timeout or no bridge falls through to sudo's own stack.
+auth	[success=done default=ignore]	pam_fprintd.so max-tries=1 timeout=10
+@include sudo

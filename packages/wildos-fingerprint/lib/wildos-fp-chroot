@@ -1,0 +1,784 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Derek Ross and Omamobile contributors (omamobile-fp-chroot)
+# Copyright (c) 2026 Wild OS contributors
+#
+# wildos-fp-chroot: run Google's fingerprint stack (the owner's own copy, see
+# tools/extract-fingerprint-vendor) in a sandbox, and the bridge fprintd's
+# omamobile_udfps driver talks to. devices/google-oriole/fingerprint/README.md
+# explains every piece and lists exactly what the sandbox allows; RUNBOOK.md
+# is the bring-up order.
+#
+#   wildos-fp-chroot check        preconditions only; changes nothing
+#   wildos-fp-chroot paths        the device and paths in use; read-only
+#   wildos-fp-chroot prepare      host side, as root, outside the sandbox
+#                                 (wildos-fp-prepare.service): module loads,
+#                                 the LHBM attribute's group, the read-only
+#                                 copies, the TDP guard, once per boot. On
+#                                 success this boot's storage proxy counts as
+#                                 started, so a second prepare refuses
+#   wildos-fp-chroot start        the stack, in the foreground, supervised
+#                                 (wildos-fp.service). Runs only after this
+#                                 boot's prepare, once
+#   wildos-fp-chroot stop         the ordered stop, from outside
+#                                 (wildos-fp.service's ExecStop)
+#   wildos-fp-chroot cleanup      what a killed stack cannot remove itself
+#   wildos-fp-chroot ns CMD...    a host command in the stack's namespaces
+#   wildos-fp-chroot run CMD...   an Android binary in the chroot, as the
+#                                 sandbox user (bring-up only)
+#
+# Nothing from Google runs as root, and nothing runs with a network: the
+# runner gives the stack private mount, PID, network, IPC and UTS namespaces
+# of its own (on top of the unit's), and every Android process and the
+# bridge run as the wildos-fp user, as Android ran them as "system" and
+# "nobody". The HAL's netlink socket (protocol 25, the sensor's interrupts)
+# works in a private network namespace only with Wild OS's goodix_fp, which
+# registers it per namespace.
+#
+# Safety before storageproxyd (prepare), from Omamobile's FINGERPRINT-PLAN F19,
+# because the first storageproxyd run writes the RPMB and cannot be undone:
+#   - the read-only copies, made once: mfg_data (dd of the block device,
+#     ro=1) and persist's ss/ (from Wild OS's read-only mount of persist at
+#     /run/oriole/persist), their sha256 kept in $STATE/provenance. Google's
+#     persist, mfg_data and efs are only ever read, never written;
+#   - the TDP guard: no storageproxyd without the TDP copy, and none once the
+#     copy, or persist's ss/0 itself, no longer matches the recorded hash;
+#   - once per boot: Trusty keeps each store's state for the whole boot, and
+#     a storage proxy stopped and started again in the same boot crashed
+#     Trusty's storage app (Omamobile, 2026-11-02). A marker in /run refuses
+#     a second prepare until a reboot, and start takes a one-time token from
+#     prepare, so nothing can start the stack around the checks;
+#   - a start that never got running: a marker in $STATE is set before
+#     storageproxyd and cleared once the stack runs. Found at the next boot
+#     (Trusty halted on the way), that boot skips fingerprint once.
+#
+# WILDOS_FP_TEST=1 (the package tests only) allows overriding the state,
+# run, persist and device paths; the units never set it.
+set -euo pipefail
+
+LIB=/usr/lib/wildos-fp
+STATE=/var/lib/wildos-fp
+RUN=/run/wildos-fp
+UIDIR=/run/wildos-fp-ui
+PERSIST=/run/oriole/persist
+PARTDIR=/dev/disk/by-partlabel
+SYSBLOCK=/sys/class/block
+MOUNTS=/proc/self/mountinfo
+BOOT_ID_FILE=/proc/sys/kernel/random/boot_id
+DT_COMPATIBLE=/proc/device-tree/compatible
+if [[ ${WILDOS_FP_TEST:-} == 1 ]]; then
+  LIB=${WILDOS_FP_LIB:-$LIB}
+  STATE=${WILDOS_FP_STATE:-$STATE}
+  RUN=${WILDOS_FP_RUN:-$RUN}
+  UIDIR=${WILDOS_FP_UIDIR:-$UIDIR}
+  PERSIST=${WILDOS_FP_PERSIST:-$PERSIST}
+  PARTDIR=${WILDOS_FP_PARTDIR:-$PARTDIR}
+  SYSBLOCK=${WILDOS_FP_SYSBLOCK:-$SYSBLOCK}
+  MOUNTS=${WILDOS_FP_MOUNTS:-$MOUNTS}
+  BOOT_ID_FILE=${WILDOS_FP_BOOT_ID:-$BOOT_ID_FILE}
+  DT_COMPATIBLE=${WILDOS_FP_COMPATIBLE:-$DT_COMPATIBLE}
+fi
+SHIM=$LIB/wildos-fp-shim.so
+BRIDGE=$LIB/wildos-fp-bridge
+PROBE=$LIB/wildos-tipc-probe
+# Google's files, provisioned by the owner (RUNBOOK.md step 1); on the data
+# partition, since /usr is the signed read-only system.
+VENDOR=$STATE/android
+IMAGE=$VENDOR/root
+FP_USER=wildos-fp
+# The package tests run as an ordinary user against fake trees, with the
+# hardware checks off.
+TESTING=0 ROOT_UID=0 ROOT_GID=0
+if [[ ${WILDOS_FP_TEST:-} == 1 ]]; then
+  TESTING=1 ROOT_UID=$(id -u) ROOT_GID=$(id -g)
+  # a build container runs them as root, which the sandbox user may never be
+  FP_USER=$(id -un); [[ $EUID != 0 ]] || FP_USER=nobody
+  VENDOR=${WILDOS_FP_VENDOR:-$VENDOR}
+  IMAGE=$VENDOR/root
+fi
+
+say() { printf 'wildos-fp: %s\n' "$*" >&2; }
+die() { say "error: $*"; exit 1; }
+# A refusal of the data checks recurs at every boot until someone acts, so
+# the desktop is told why (world-readable, like the bridge's state file).
+refuse() {
+  install -d -m 0755 "$UIDIR" 2>/dev/null && echo data-check > "$UIDIR/off-reason" 2>/dev/null || true
+  die "$*"
+}
+
+# The phone, from the device tree; its settings in $LIB/devices/NAME.conf.
+fp_device() {
+  local c
+  c=$(tr '\0' '\n' < "$DT_COMPATIBLE" 2>/dev/null || true)
+  case $c in
+    *google,gs101-oriole*) echo oriole ;;
+    *) echo unknown ;;
+  esac
+}
+DEVICE=$(fp_device)
+DEVICE_CONF=$LIB/devices/$DEVICE.conf
+# Defaults a device file may change. LHBM_ATTR is the panel driver's local
+# high brightness switch (0/1), written by the bridge only.
+TA="" KEYMINT="" PANEL="" PANEL_HZ=60 PANEL_STATE=on LHBM_FIRST=0 PANEL_NAME=""
+LHBM_ATTR="" TOUCH_DEV=/dev/wildos-fp/touch RPMB_DEV=/dev/wildos-fp/rpmb
+DT_COPY=""
+if [[ -f $DEVICE_CONF ]]; then
+  # shellcheck source=/dev/null
+  . "$DEVICE_CONF"
+  # Bring-up tuning (LHBM_FIRST, PANEL_HZ...) without a new image: root's
+  # own file next to the stores, read after the shipped one.
+  # shellcheck source=/dev/null
+  [[ ! -f $STATE/device.conf ]] || . "$STATE/device.conf"
+fi
+PROPS_EXTRA=$LIB/props.conf
+PROPS_DEVICE=$LIB/props-$DEVICE.conf
+
+PROVENANCE=$STATE/provenance
+PENDING=$STATE/start-pending
+MARKER=$RUN/storageproxyd-started
+TOKEN_FILE=$RUN/start-token
+ROOT=$RUN/root
+NSPID=$RUN/ns.pid
+SOCKDIR=$RUN/sock
+INHIBITDIR=$UIDIR/inhibit
+# Inside the chroot
+C_SOCK=/dev/socket/wildos-fp
+C_UI=/dev/socket/wildos-fp-ui
+C_PROPS=/dev/__omamobile_props__
+C_LHBM=/sys/class/backlight/panel0-backlight/local_hbm_mode
+
+# Host tools, resolved now: the Android processes get an Android PATH.
+host_bin() { PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v "$1" || true; }
+CHROOT_BIN=$(host_bin chroot)
+NICE_BIN=$(host_bin nice)
+SETPRIV_BIN=$(host_bin setpriv)
+TIMEOUT_BIN=$(host_bin timeout)
+
+fp_ids() {
+  FP_UID=$(id -u "$FP_USER" 2>/dev/null) || die "no $FP_USER user (systemd-sysusers)"
+  FP_GID=$(id -g "$FP_USER")
+  [[ $FP_UID != 0 && $FP_GID != 0 ]] || die "$FP_USER must not be root"
+}
+
+# A supervised child still running? PIDS[] holds the namespace's PIDs, so
+# this reads the namespace's procfs at $ROOT/proc.
+alive() {
+  local st
+  st=$(sed 's/^.*) //' "$ROOT/proc/$1/stat" 2>/dev/null) || return 1
+  [[ -n $st && ${st%% *} != Z ]]
+}
+
+stop_children() {
+  local tenths=$1 n p i any; shift
+  for n in "$@"; do
+    p=${PIDS[$n]:-}
+    [[ -n $p ]] && kill -TERM "$p" 2>/dev/null || true
+  done
+  for ((i = 0; i < tenths; i++)); do
+    any=0
+    for n in "$@"; do
+      p=${PIDS[$n]:-}
+      [[ -n $p ]] && alive "$p" && any=1
+    done
+    ((any)) || return 0
+    sleep 0.1
+  done
+  say "still running after $((tenths / 10)) s: $*"
+}
+
+# Stop everything once. The bridge and the HALs go first and storageproxyd
+# last, so no trusted-app commit is in flight when the proxy goes (a proxy
+# killed under a live TA left Trusty's storage inconsistent, Omamobile F19).
+# As the namespace's PID 1, exiting ends every process left.
+STOPPING='' PROXY_SPAWNED=0
+stop() {
+  local code=${1:-0}
+  [[ -n $STOPPING ]] && exit "$code"
+  STOPPING=1
+  trap '' TERM INT
+  say "stopping: the bridge and the HALs first, the storage proxy last"
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new"
+  stop_children 100 bridge fingerprint
+  stop_children 50 gatekeeper keymint
+  stop_children 50 storageproxyd
+  # Trusty's storage never heard from this start: a retry in this boot is
+  # safe, so the once-per-boot marker goes again.
+  if ((!PROXY_SPAWNED)); then
+    rm -f "$MARKER" "$PENDING"
+    say "storageproxyd never started: wildos-fp-prepare may run again this boot"
+  fi
+  kill -TERM 0 2>/dev/null || true
+  exit "$code"
+}
+
+# The device node a udev symlink names, as "major minor".
+dev_numbers() {
+  local n
+  n=$(stat -L -c '%t %T' "$1" 2>/dev/null) || return 1
+  printf '%d %d\n' "0x${n% *}" "0x${n#* }"
+}
+
+check() {
+  local ok=1
+  ((TESTING)) && { say "test mode: hardware checks skipped"; return 0; }
+  [[ $EUID -eq 0 ]] || die "run as root"
+  [[ $DEVICE != unknown && -f $DEVICE_CONF ]] || { say "not a supported phone (no $LIB/devices/$DEVICE.conf)"; ok=0; }
+  [[ -x $CHROOT_BIN && -x $NICE_BIN && -x $TIMEOUT_BIN ]] || { say "no chroot, nice or timeout on the host (coreutils)"; ok=0; }
+  id -u "$FP_USER" >/dev/null 2>&1 || { say "no $FP_USER user (systemd-sysusers)"; ok=0; }
+  [[ -f $IMAGE/vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix ]] ||
+    { say "no vendor tree in $VENDOR (tools/extract-fingerprint-vendor, RUNBOOK.md step 1)"; ok=0; }
+  [[ -z $TA || -f $IMAGE/vendor/firmware/$TA ]] || { say "the vendor tree has no $TA"; ok=0; }
+  [[ -f $SHIM && -x $BRIDGE ]] || { say "no shim or bridge in $LIB"; ok=0; }
+  [[ -c /dev/trusty-ipc-dev0 ]] || { say "no /dev/trusty-ipc-dev0 (Trusty not up)"; ok=0; }
+  [[ -c /dev/dma_heap/system ]] || { say "no /dev/dma_heap/system (modprobe system_heap)"; ok=0; }
+  [[ -c /dev/goodix_fp ]] || { say "no /dev/goodix_fp (goodix_fp and the sensor's device tree node)"; ok=0; }
+  [[ -c $RPMB_DEV ]] || { say "no $RPMB_DEV (the RPMB LUN's bsg node; udev rule 70-wildos-fingerprint)"; ok=0; }
+  [[ -c $TOUCH_DEV ]] || { say "no $TOUCH_DEV (the touchscreen; udev rule 70-wildos-fingerprint)"; ok=0; }
+  [[ -n $LHBM_ATTR && -f $LHBM_ATTR ]] || { say "no LHBM attribute ${LHBM_ATTR:-(none set)} (the panel driver)"; ok=0; }
+  grep -qw binder /proc/filesystems || { say "kernel has no binderfs"; ok=0; }
+  ((ok)) || exit 1
+  say "preconditions met (device $DEVICE, RPMB $(readlink -f "$RPMB_DEV"), touch $(readlink -f "$TOUCH_DEV"))"
+}
+
+# --- prepare: host side, before storageproxyd -------------------------------
+
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+recorded() { [[ ! -f $PROVENANCE ]] || awk -v n="$1" '$2 == n {print $1; exit}' "$PROVENANCE"; }
+
+# Two files the same? cmp answers 0 same, 1 different, anything else is
+# trouble, and trouble is never "differs": it stops with its own reason.
+same_file() {
+  local rc=0
+  command -v cmp >/dev/null || die "cmp (diffutils) missing: can't compare the read-only copies. Not starting"
+  cmp -s -- "$1" "$2" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) die "cmp failed comparing $1 with $2 (exit $rc). Not starting" ;;
+  esac
+}
+
+# A block device that is read-only at the block layer (61-oriole-stock-ro).
+ro_block() { # $1 partition label; prints the device path
+  local dev name
+  dev=$(readlink -f "$PARTDIR/$1" 2>/dev/null) || true
+  [[ -b $dev || $TESTING == 1 && -f $dev ]] || die "no $1 partition ($PARTDIR/$1)"
+  name=$(basename "$dev")
+  [[ $(cat "$SYSBLOCK/$name/ro" 2>/dev/null) == 1 ]] ||
+    refuse "$1 ($name) is not read-only: 61-oriole-stock-ro.rules must keep it ro=1. Nothing copied, nothing started"
+  printf '%s\n' "$dev"
+}
+
+# persist is mounted read-only (run-oriole-persist.mount, ro,noload) and its
+# block device is ro=1: then nothing on this path can write it.
+persist_ok() {
+  local opts
+  opts=$(awk -v m="$PERSIST" '$5 == m {print $6; exit}' "$MOUNTS")
+  [[ -n $opts ]] || die "persist is not mounted at $PERSIST (run-oriole-persist.mount)"
+  [[ ,$opts, == *,ro,* ]] || refuse "persist is mounted read-write at $PERSIST. Nothing copied, nothing started"
+  ro_block persist >/dev/null
+}
+
+# The read-only copies, once: persist's ss/ (TDP is ss/0, the non-secure
+# persistent files ss/nsp) and mfg_data (the HAL's factory calibration).
+provision() {
+  local mfg tmp f
+  [[ -f $PROVENANCE ]] && return 0
+  persist_ok
+  mfg=$(ro_block mfg_data)
+  [[ -f $PERSIST/ss/0 ]] ||
+    refuse "persist has no ss/0: without a TDP copy storageproxyd won't start"
+  install -d -m 0700 "$STATE"
+  tmp=$STATE/.provision
+  rm -rf "$tmp"
+  install -d -m 0700 "$tmp" "$tmp/persist-ss"
+  if [[ -e $STATE/persist-ss/0 ]]; then
+    same_file "$PERSIST/ss/0" "$STATE/persist-ss/0" ||
+      refuse "$STATE/persist-ss/0 differs from persist's ss/0: Wild OS's TDP copy and Google's no longer agree. Not starting: ask (README.md, the TDP guard)"
+    say "the existing TDP copy matches persist's ss/0: recording it"
+  else
+    for f in "$PERSIST"/ss/*; do
+      [[ -f $f && ! -L $f ]] || { say "not copied (not a regular file): ss/${f##*/}"; continue; }
+      cp --no-preserve=all -- "$f" "$tmp/persist-ss/${f##*/}"
+    done
+    same_file "$PERSIST/ss/0" "$tmp/persist-ss/0" || die "the copy of ss/0 does not match persist"
+    [[ -f $tmp/persist-ss/nsp ]] || say "persist has no ss/nsp: Trusty starts an empty one"
+    rm -rf "$STATE/persist-ss"
+    mv "$tmp/persist-ss" "$STATE/persist-ss"
+    say "copied persist's ss/ (read-only mount; persist is never written)"
+  fi
+  dd if="$mfg" of="$tmp/mfg_data.img" bs=1M status=none || die "can't read mfg_data"
+  [[ -s $tmp/mfg_data.img ]] || die "mfg_data read empty"
+  chmod 0600 "$tmp/mfg_data.img"
+  if [[ -s $STATE/mfg_data.img ]] && same_file "$tmp/mfg_data.img" "$STATE/mfg_data.img"; then
+    say "the existing mfg_data.img matches the partition: recording it"
+  else
+    [[ ! -e $STATE/mfg_data.img ]] ||
+      mv -- "$STATE/mfg_data.img" "$STATE/mfg_data.img.before-provision.$(date +%Y%m%d%H%M%S)"
+    mv "$tmp/mfg_data.img" "$STATE/mfg_data.img"
+    say "copied mfg_data (the factory calibration; the partition is never written)"
+  fi
+  rm -rf "$tmp"
+  {
+    echo "# wildos-fp-chroot: read-only copies, $(date -Is). Never edit."
+    for f in "$STATE"/persist-ss/*; do
+      [[ -f $f ]] && echo "$(sha "$f")  persist-ss/${f##*/}"
+    done
+    echo "$(sha "$STATE/mfg_data.img")  mfg_data.img"
+  } > "$PROVENANCE.new"
+  chmod 0600 "$PROVENANCE.new"
+  mv "$PROVENANCE.new" "$PROVENANCE"
+  say "recorded in $PROVENANCE: $(awk '!/^#/ {printf "%s %.16s  ", $2, $1}' "$PROVENANCE")"
+}
+
+# No storageproxyd without a TDP copy that still matches its recorded hash,
+# and a persist ss/0 that still matches it too. Once Linux has written TDP
+# (or stock Android has, after a slot A boot), every further start would move
+# the RPMB anchor on from what stock would read; refusing keeps the phone as
+# it was found and costs only fingerprint (the PIN unlocks).
+tdp_guard() {
+  local want got
+  [[ -f $STATE/persist-ss/0 ]] ||
+    refuse "no TDP copy ($STATE/persist-ss/0): storageproxyd won't start without it. Don't recreate it by hand: ask"
+  want=$(recorded persist-ss/0)
+  [[ -n $want ]] || die "$PROVENANCE has no persist-ss/0 line"
+  # The copy is Trusty's live store from the first run on: Trusty writes it
+  # in step with the RPMB and authenticates it against the RPMB itself
+  # (tamper-detect persistent storage), so a changed copy is not checked
+  # here. A hash of it can't tell Trusty's own writes from anything else
+  # after a crash or a flat battery, when no clean stop recorded them.
+  persist_ok
+  got=$(sha "$PERSIST/ss/0")
+  [[ $got == "$want" ]] ||
+    refuse "persist's ss/0 changed since the copy (sha256 ${got:0:16}, recorded ${want:0:16}; did stock Android run?). Refusing to start: ask"
+  want=$(recorded mfg_data.img)
+  if [[ -n $want && $(sha "$STATE/mfg_data.img") != "$want" ]]; then
+    say "warning: $STATE/mfg_data.img differs from its recorded copy (the partition itself is never written)"
+  fi
+}
+
+# The vendor tree is what MANIFEST says: a changed or added file means it
+# is not the tree the owner extracted.
+vendor_ok() {
+  local bad
+  [[ -f $VENDOR/MANIFEST ]] || die "no $VENDOR/MANIFEST"
+  bad=$(cd "$IMAGE" && awk '{print $1 "  " $3}' "$VENDOR/MANIFEST" | sha256sum -c --quiet - 2>&1 | head -3) ||
+    die "the vendor tree does not match its MANIFEST: $bad"
+  [[ $(cd "$IMAGE" && find . -type f | wc -l) == $(wc -l < "$VENDOR/MANIFEST") ]] ||
+    die "the vendor tree has files its MANIFEST does not list"
+}
+
+# The bridge, as the sandbox user, may switch the panel's local high
+# brightness mode and nothing else on the panel.
+lhbm_access() {
+  chgrp "$FP_GID" "$LHBM_ATTR" && chmod 0664 "$LHBM_ATTR" ||
+    die "can't give $FP_USER the LHBM attribute $LHBM_ATTR"
+}
+
+# Directories under $STATE/data, made by root before the stack runs. The
+# sandbox user owns everything in there, so a link where a directory should
+# be is refused: root must never create or change anything it points to.
+data_dirs() {
+  local rel path part
+  for rel in "$@"; do
+    path=$STATE/data
+    for part in ${rel//\// }; do
+      path=$path/$part
+      [[ ! -L $path ]] || die "unexpected link $path: not touching it. Remove it and start again"
+      [[ -d $path ]] || mkdir -m 0700 "$path"
+    done
+  done
+}
+
+dirs() {
+  install -d -m 0700 -o "$ROOT_UID" -g "$ROOT_GID" "$STATE"
+  # Pass-through only (no listing): storageproxyd enters the sandbox root
+  # below it as the sandbox user, to keep CAP_SYS_RAWIO (spawn). What is in
+  # it keeps its own modes.
+  install -d -m 0711 -o "$ROOT_UID" -g "$ROOT_GID" "$RUN"
+  install -d -m 0700 -o "$FP_UID" -g "$FP_GID" "$SOCKDIR"
+  install -d -m 0700 -o "$FP_UID" -g "$FP_GID" "$STATE/data"
+  data_dirs vendor/ss/persist vendor/fingerprint vendor_de/0/fpdata vendor/goodix \
+    vendor/tombstones/fingerprint vendor/omamobile-fp
+  # Everything the stack writes is the sandbox user's, whatever touched it
+  # by hand since. -hP: a link the sandbox planted there never makes root
+  # change the file it points to.
+  chown -hPR "$FP_UID:$FP_GID" "$STATE/data" "$STATE/persist-ss"
+  chmod 0700 "$STATE/persist-ss"
+  # The bridge publishes state.json here for the shell: world-readable.
+  install -d -m 0755 -o "$FP_UID" -g "$FP_GID" "$UIDIR"
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new"
+  # Sticky and world-writable like /tmp: a user can only turn captures off
+  # with a file here (the keyboard covers the sensor), never on.
+  install -d -m 1777 -o "$ROOT_UID" -g "$ROOT_GID" "$INHIBITDIR"
+  # The HAL opens its calibration read-write; a scratch copy per boot keeps
+  # whatever it writes away from the saved one.
+  install -m 0600 -o "$FP_UID" -g "$FP_GID" "$STATE/mfg_data.img" "$RUN/mfg_data.img"
+}
+
+# goodix_fp powers the sensor and is kept from loading at boot
+# (modprobe.d/wildos-fingerprint.conf); the others are no-ops when built in
+# or loaded already. udev then makes the RPMB and touchscreen links.
+load_modules() {
+  local m
+  for m in trusty_ipc trusty_virtio system_heap goodix_fp; do
+    modprobe -q "$m" 2>/dev/null || true
+  done
+  udevadm settle -t 10 2>/dev/null || true
+  udevadm wait -t 10 /dev/trusty-ipc-dev0 /dev/goodix_fp /dev/dma_heap/system \
+    "$RPMB_DEV" "$TOUCH_DEV" 2>/dev/null || true
+}
+
+prepare() {
+  ((TESTING)) || [[ $EUID -eq 0 ]] || die "run as root"
+  if [[ -e $MARKER ]]; then
+    die "secure storage already ran this boot ($(sed 's/ token .*//' "$MARKER" 2>/dev/null || true)): Trusty keeps its storage state until a reboot, and a second storage proxy in one boot can crash it. Reboot to start fingerprint again"
+  fi
+  ((TESTING)) || load_modules
+  check
+  fp_ids
+  vendor_ok
+  local boot pending token
+  boot=$(cat "$BOOT_ID_FILE" 2>/dev/null || echo unknown)
+  if [[ -f $PENDING ]]; then
+    pending=$(cat "$PENDING" 2>/dev/null || true)
+    if [[ ${pending%% *} != "$boot" ]]; then
+      rm -f "$PENDING"
+      die "the last start (${pending#* }) never got running: it may have halted Trusty. Skipping fingerprint this boot; the next boot tries again (journalctl -b -1 -u wildos-fp)"
+    fi
+  fi
+  provision
+  tdp_guard
+  rm -f "$UIDIR/off-reason" 2>/dev/null || true
+  dirs
+  lhbm_access
+  token=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  # noclobber opens with O_EXCL: of two prepares racing, one gets the marker.
+  (set -o noclobber; umask 077; echo "$(date -Is) pid $$ token $token" > "$MARKER") 2>/dev/null ||
+    die "secure storage already ran this boot (another prepare got there first). Reboot to start fingerprint again"
+  (umask 077; echo "$token" > "$TOKEN_FILE")
+  echo "$boot $(date -Is)" > "$PENDING"
+  say "prepared: wildos-fp.service may start the stack once in this boot"
+}
+
+# --- start: inside the unit's sandbox ---------------------------------------
+
+# Property store: one file per property (see the shim).
+write_props() {
+  local dir=$1 f line k v
+  for f in "$IMAGE/system/build.prop" "$IMAGE/vendor/build.prop" "$PROPS_EXTRA" "$PROPS_DEVICE" \
+      "$STATE/props.conf"; do
+    [[ -f $f ]] || continue
+    while IFS= read -r line; do
+      [[ $line =~ ^[[:space:]]*# || $line != *=* ]] && continue
+      k=${line%%=*} v=${line#*=}
+      [[ $k =~ ^[A-Za-z0-9_.:@-]+$ ]] || continue
+      printf '%s' "$v" > "$dir/$k"
+    done < "$f"
+  done
+}
+
+# Bind $1 onto $2 (created to match) with the mount options $3 (default
+# read-only and noexec). Every bind is nosuid and nodev; only the image, the
+# shim and the bridge are executable.
+bind() {
+  local src=$1 dst=$2 opts=${3:-ro,noexec}
+  if [[ -d $src ]]; then mkdir -p "$dst"; else mkdir -p "$(dirname "$dst")"; : > "$dst"; fi
+  mount --bind "$src" "$dst"
+  mount -o "remount,bind,$opts,nosuid,nodev" "$dst"
+}
+
+# A private copy of a host device node, owned as $3:$4 with mode $5: the
+# chroot never sees the host's /dev, only the nodes listed here.
+node() { # $1 host path, $2 path in chroot, $3 uid, $4 gid, $5 mode
+  local nums
+  nums=$(dev_numbers "$1") || die "no device at $1"
+  mkdir -p "$(dirname "$2")"
+  mknod -m "$5" "$2" c ${nums% *} ${nums#* }
+  chown "$3:$4" "$2"
+}
+
+setup_dev() {
+  local dev=$ROOT/dev n
+  mount -t tmpfs -o mode=0755,nosuid,noexec,size=1m dev "$dev"
+  for n in null zero full random urandom; do node "/dev/$n" "$dev/$n" 0 0 0666; done
+  node /dev/trusty-ipc-dev0 "$dev/trusty-ipc-dev0" "$FP_UID" "$FP_GID" 0600
+  node /dev/goodix_fp "$dev/goodix_fp" "$FP_UID" "$FP_GID" 0600
+  node /dev/dma_heap/system "$dev/dma_heap/system" "$FP_UID" "$FP_GID" 0600
+  # The RPMB well-known LUN only: no other SCSI or block device enters.
+  node "$RPMB_DEV" "$dev/sg-rpmb" "$FP_UID" "$FP_GID" 0600
+  node "$TOUCH_DEV" "$dev/input/touchscreen" "$FP_UID" "$FP_GID" 0400
+  mkdir -p "$dev/socket" "$dev/binderfs" "$dev/block/by-name"
+  bind "$SOCKDIR" "$dev/socket/wildos-fp" rw,noexec
+  bind "$UIDIR" "$dev/socket/wildos-fp-ui" rw,noexec
+  # A private binder instance: binder, hwbinder and vndbinder come with the
+  # mount (CONFIG_ANDROID_BINDER_DEVICES); binder-control stays root's.
+  mount -t binder -o nosuid,noexec binder "$dev/binderfs"
+  for n in binder hwbinder vndbinder; do
+    [[ -e $dev/binderfs/$n ]] || die "binderfs has no $n (CONFIG_ANDROID_BINDER_DEVICES)"
+    chown "$FP_UID:$FP_GID" "$dev/binderfs/$n"
+    chmod 0600 "$dev/binderfs/$n"
+    ln -s "binderfs/$n" "$dev/$n"
+  done
+  bind "$RUN/mfg_data.img" "$dev/block/by-name/mfg_data" rw,noexec
+  mkdir -p "$ROOT$C_PROPS"
+  # One file per property, each at least a page: the Pixel 6 build.prop files
+  # alone overflow 1m.
+  mount -t tmpfs -o mode=0700,nosuid,nodev,noexec,size=16m props "$ROOT$C_PROPS"
+  write_props "$ROOT$C_PROPS"
+  chown -R "$FP_UID:$FP_GID" "$ROOT$C_PROPS"
+  mount -o remount,ro,nosuid,noexec "$dev"
+}
+
+# A fake sysfs: only what the HAL reads, plus the one real attribute.
+setup_sys() {
+  local sys=$ROOT/sys p
+  mount -t tmpfs -o mode=0755,nosuid,nodev,noexec,size=1m sysfs-skel "$sys"
+  bind /sys/devices/system/cpu "$sys/devices/system/cpu"
+  # Copies, not the device tree: it carries the phone's serial number.
+  for p in $DT_COPY; do
+    [[ -f /sys/firmware/devicetree/base/$p ]] || continue
+    mkdir -p "$sys/firmware/devicetree/base/$(dirname "$p")"
+    cat "/sys/firmware/devicetree/base/$p" > "$sys/firmware/devicetree/base/$p"
+  done
+  mkdir -p "$sys/devices/platform/exynos-drm/primary-panel" "$sys/class/backlight/panel0-backlight"
+  echo "$PANEL_NAME" > "$sys/devices/platform/exynos-drm/primary-panel/panel_name"
+  echo "$PANEL_HZ" > "$sys/devices/platform/exynos-drm/primary-panel/op_hz"
+  echo 0 > "$sys/class/backlight/panel0-backlight/hbm_mode"
+  echo "$PANEL_STATE" > "$sys/class/backlight/panel0-backlight/state"
+  bind "$LHBM_ATTR" "$ROOT$C_LHBM" rw,noexec
+  mount -o remount,ro,nosuid,nodev,noexec "$sys"
+}
+
+setup_proc() {
+  local p
+  mount -t proc -o nosuid,nodev,noexec,hidepid=invisible proc "$ROOT/proc"
+  # The kernel command line and bootconfig carry the bootloader's serial.
+  : > "$RUN/empty"
+  for p in cmdline bootconfig; do
+    [[ -e $ROOT/proc/$p ]] && { mount --bind "$RUN/empty" "$ROOT/proc/$p"; mount -o remount,bind,ro "$ROOT/proc/$p"; }
+  done
+  return 0
+}
+
+setup() {
+  local d old
+  # The unit's UMask=0077 would make every directory of the skeleton root
+  # only, and the sandbox user could then not reach /wildos, /dev or /data:
+  # Android's linker reports that as "library not found". The skeleton is
+  # read-only and root-owned either way.
+  old=$(umask)
+  umask 022
+  mkdir -p "$ROOT"
+  mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m wildos-fp "$ROOT"
+  for d in system vendor apex; do bind "$IMAGE/$d" "$ROOT/$d" ro; done
+  mkdir -p "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/data" "$ROOT/tmp" \
+    "$ROOT/mnt/vendor/persist" "$ROOT/linkerconfig" "$ROOT/wildos"
+  ln -s /system/bin "$ROOT/bin"
+  ln -s /system/etc "$ROOT/etc"
+  mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=16m tmp "$ROOT/tmp"
+  bind "$SHIM" "$ROOT/wildos/wildos-fp-shim.so" ro
+  bind "$BRIDGE" "$ROOT/wildos/wildos-fp-bridge" ro
+  setup_proc
+  setup_dev
+  setup_sys
+  # Trusty's TD files and the HAL's data: the only writable place, and noexec.
+  bind "$STATE/data" "$ROOT/data" rw,noexec
+  # TDP and nsp (stock: persist/ss, linked into /data/vendor/ss/persist):
+  # Wild OS's copy, never the partition.
+  bind "$STATE/persist-ss" "$ROOT/data/vendor/ss/persist" rw,noexec
+  mount -o remount,ro,nosuid,nodev "$ROOT"
+  umask "$old"
+}
+
+LIBS_VENDOR=/vendor/lib64:/vendor/lib64/hw:/system/lib64
+LIBS_SYSTEM=/system/lib64:/vendor/lib64
+# Run an Android binary in the chroot as the sandbox user, supervised.
+# $1 name, $2 vendor|system (library search order), $3 nice, $4... command
+spawn() {
+  local name=$1 kind=$2 prio=$3; shift 3
+  local libs=$LIBS_VENDOR
+  [[ $kind == system ]] && libs=$LIBS_SYSTEM
+  # Normally chroot switches to the sandbox user. With RAWIO set, setpriv
+  # does it instead and keeps CAP_SYS_RAWIO (and CAP_SYS_CHROOT, to enter
+  # the sandbox) as ambient capabilities for this one program.
+  local wrap=() user=(--userspec="$FP_UID:$FP_GID" --groups="$FP_GID")
+  if [[ -n ${RAWIO:-} ]]; then
+    # shellcheck disable=SC2054 # the commas are setpriv's capability lists
+    wrap=("$SETPRIV_BIN" --reuid="$FP_UID" --regid="$FP_GID" --clear-groups
+          --inh-caps=+sys_rawio,+sys_chroot --ambient-caps=+sys_rawio,+sys_chroot --)
+    user=()
+  fi
+  say "starting $name"
+  # The log prefix runs in a process substitution, so $! is the program
+  # itself (env, nice and chroot exec it), which stop() signals by name.
+  env -i PATH=/system/bin:/vendor/bin \
+    LD_LIBRARY_PATH="$libs" LD_PRELOAD=/wildos/wildos-fp-shim.so \
+    OMAMOBILE_FP_PROPS=$C_PROPS \
+    OMAMOBILE_FP_LOGLEVEL="${WILDOS_FP_LOGLEVEL:-3}" \
+    ANDROID_ROOT=/system ANDROID_DATA=/data \
+    "${wrap[@]}" "$NICE_BIN" -n "$prio" \
+    "$CHROOT_BIN" "${user[@]}" "$ROOT" "$@" \
+    > >(sed -u "s/^/[$name] /") 2>&1 &
+  PIDS[$name]=$!
+}
+
+wait_prop() { # $1 name, $2 value, $3 timeout s
+  local f=$ROOT$C_PROPS/$1 i
+  for ((i = 0; i < $3 * 10; i++)); do
+    [[ -f $f && $(cat "$f") == "$2" ]] && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+declare -A PIDS=()
+
+# Record this shell's PID as the host sees it, read with a builtin (an
+# external reader would report its own PID).
+ns_pid_record() {
+  local k v _
+  while read -r k v _; do
+    [[ $k == NSpid: ]] && { printf '%s\n' "$v" > "$NSPID"; return 0; }
+  done < /proc/self/status
+  die "no NSpid in /proc/self/status"
+}
+
+start() {
+  local token
+  if [[ -z ${WILDOS_FP_IN_NS:-} ]]; then
+    # Before the token: a missing device can be fixed and the unit started
+    # again in this boot.
+    check
+    # One start per prepare: the token file is taken by rename, so of two
+    # starts only one gets it.
+    mv -T "$TOKEN_FILE" "$TOKEN_FILE.taken.$$" 2>/dev/null ||
+      die "no start token: wildos-fp-prepare.service did not run in this boot, or this boot's start already happened. Reboot to start fingerprint again"
+    token=$(cat "$TOKEN_FILE.taken.$$")
+    rm -f "$TOKEN_FILE.taken.$$"
+    [[ $(sed -n 's/.* token //p' "$MARKER" 2>/dev/null) == "$token" ]] ||
+      die "the start token does not match this boot's prepare"
+    rm -f "$NSPID"
+    local fwd=()
+    unshare --help 2>/dev/null | grep -c -- '--forward-signals' >/dev/null && fwd=(--forward-signals)
+    # Private mount, PID, network, IPC and hostname namespaces on top of the
+    # unit's: the stack has no network even when run outside systemd, and
+    # its processes die with our PID 1.
+    exec unshare --mount --propagation private --pid --net --ipc --uts --fork --kill-child "${fwd[@]}" \
+      env WILDOS_FP_IN_NS=1 WILDOS_FP_TOKEN="$token" "$0" start
+  fi
+  [[ ${WILDOS_FP_TOKEN:-} =~ ^[0-9a-f]{32}$ && $(sed -n 's/.* token //p' "$MARKER") == "$WILDOS_FP_TOKEN" ]] ||
+    die "the inner start runs only after this boot's prepare (wildos-fp.service)"
+  fp_ids
+  ns_pid_record
+  trap 'stop 0' TERM INT
+  trap 'stop $?' EXIT
+  setup
+
+  spawn servicemanager system 0 /system/bin/servicemanager
+  spawn vndservicemanager vendor 0 /vendor/bin/vndservicemanager /dev/vndbinder
+  sleep 1
+  # storageproxyd sets ro.vendor.trusty.storage.fs_ready=1 once Trusty's
+  # storage is mounted; trusty_apploader blocks until it is.
+  PROXY_SPAWNED=1
+  # The RPMB commands go through SG_IO on the bsg node, which the kernel
+  # allows only with CAP_SYS_RAWIO: storageproxyd alone gets it, still as
+  # the sandbox user (and CAP_SYS_CHROOT to enter the sandbox itself).
+  RAWIO=1 spawn storageproxyd vendor 0 /vendor/bin/storageproxyd -d /dev/trusty-ipc-dev0 \
+    -r /dev/sg-rpmb -p /data/vendor/ss -t ufs
+  wait_prop ro.vendor.trusty.storage.fs_ready 1 60 ||
+    die "storageproxyd did not report fs_ready in 60 s"
+  say "secure storage ready"
+
+  # Loaded apps stay until reboot, and a load that timed out may still
+  # complete inside Trusty: a second load then fails with "port already
+  # registered". So the app's port is tried first.
+  if "$PROBE" goodix >/dev/null 2>&1; then
+    say "$TA already loaded (its port answers)"
+  else
+    say "loading $TA"
+    env -i LD_LIBRARY_PATH=$LIBS_VENDOR LD_PRELOAD=/wildos/wildos-fp-shim.so \
+      OMAMOBILE_FP_PROPS=$C_PROPS \
+      "$TIMEOUT_BIN" 60 "$CHROOT_BIN" --userspec="$FP_UID:$FP_GID" --groups="$FP_GID" "$ROOT" \
+      /vendor/bin/trusty_apploader "/vendor/firmware/$TA" ||
+      die "trusty_apploader failed ($?)"
+    say "$TA loaded"
+  fi
+
+  spawn keymint vendor 0 "$KEYMINT" --dev /dev/trusty-ipc-dev0
+  spawn gatekeeper vendor 0 /vendor/bin/hw/android.hardware.gatekeeper-service.trusty \
+    --dev /dev/trusty-ipc-dev0
+  # Android's init runs the HAL at priority -20 (fingerprint-goodix.rc).
+  spawn fingerprint vendor -20 /vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix
+  # The bridge links libbinder_ndk with the vendor search order, so it finds
+  # the HALs on vndbinder through the vendor libbinder.
+  spawn bridge vendor 0 /wildos/wildos-fp-bridge \
+    --socket $C_SOCK/bridge.sock --touch /dev/input/touchscreen \
+    --lhbm $C_LHBM --ui-state $C_UI/state.json --inhibit $C_UI/inhibit \
+    --panel "$PANEL" --lhbm-first "$LHBM_FIRST" \
+    ${WILDOS_FP_LHBM_SETTLE_MS:+--settle "$WILDOS_FP_LHBM_SETTLE_MS"}
+
+  say "running"
+  rm -f "$PENDING"
+  # Any child exiting stops the whole stack, and it stays stopped until a
+  # reboot (one storage proxy per boot; the unit has no Restart=).
+  wait -n || true
+  [[ -n $STOPPING ]] || say "a service exited"
+  stop 1
+}
+
+ns_pid() {
+  [[ -f $NSPID ]] || die "not running"
+  cat "$NSPID"
+}
+
+ns() {
+  (($#)) || die "usage: wildos-fp-chroot ns CMD..."
+  exec nsenter --target "$(ns_pid)" --mount --pid --net --ipc --uts "$@"
+}
+
+run() {
+  (($#)) || die "usage: wildos-fp-chroot run /vendor/bin/... ARGS"
+  fp_ids
+  exec nsenter --target "$(ns_pid)" --mount --pid --net --ipc --uts \
+    env -i LD_LIBRARY_PATH=$LIBS_VENDOR LD_PRELOAD=/wildos/wildos-fp-shim.so \
+    OMAMOBILE_FP_PROPS=$C_PROPS OMAMOBILE_FP_LOGLEVEL=2 \
+    "$CHROOT_BIN" --userspec="$FP_UID:$FP_GID" --groups="$FP_GID" "$ROOT" "$@"
+}
+
+# The unit's ExecStop. unshare in Debian's util-linux (2.41) has no
+# --forward-signals and ignores TERM while it waits for its child, so the
+# TERM systemd sends the main process never reached the runner: every
+# shutdown waited out the 30 s stop timeout and then killed storageproxyd
+# with the rest. This hands TERM to the runner itself (the namespace's PID 1)
+# for its ordered stop, and waits until the namespace is gone.
+stop_unit() {
+  local p i
+  [[ -f $NSPID ]] || { say "stop: no $NSPID, nothing to stop"; return 0; }
+  p=$(cat "$NSPID")
+  [[ $p =~ ^[0-9]+$ ]] || { say "stop: $NSPID holds no PID"; return 0; }
+  kill -TERM "$p" || { say "stop: could not signal the runner ($p)"; return 0; }
+  for ((i = 0; i < 250; i++)); do
+    [[ -d /proc/$p ]] || return 0
+    sleep 0.1
+  done
+  say "the runner did not stop in 25 s"
+}
+
+cleanup() {
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new" "$NSPID"
+}
+
+case ${1:-} in
+  check) check ;;
+  prepare) prepare ;;
+  paths) printf '%s\n' "device=$DEVICE" "vendor=$VENDOR" "state=$STATE" "run=$RUN" "uidir=$UIDIR" \
+           "persist=$PERSIST" "lhbm=$LHBM_ATTR" "touch=$TOUCH_DEV" "rpmb=$RPMB_DEV" ;;
+  start) start ;;
+  stop) stop_unit ;;
+  cleanup) cleanup ;;
+  ns) shift; ns "$@" ;;
+  run) shift; run "$@" ;;
+  *) echo "usage: wildos-fp-chroot check | paths | prepare | start | cleanup | ns CMD... | run CMD..." >&2
+     exit 2 ;;
+esac

@@ -1,0 +1,18 @@
+# Mobile data from the first SIM, as a new Android phone has it: the APN
+# from the carrier's entry in mobile-broadband-provider-info (found by the
+# SIM's network code), roaming off. Settings > Mobile network edits it; NM
+# keeps the edited copy in /etc.
+[connection]
+id=Mobile data
+type=gsm
+autoconnect=true
+
+[gsm]
+auto-config=true
+home-only=true
+
+[ipv4]
+method=auto
+
+[ipv6]
+method=auto

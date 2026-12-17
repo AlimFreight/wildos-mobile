@@ -1,0 +1,32 @@
+Source: wild-unlock
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               meson,
+               ninja-build,
+               pkgconf,
+               libdrm-dev,
+               libinih-dev,
+               libinput-dev,
+               libudev-dev,
+               libxkbcommon-dev,
+               python3:native,
+               python3-cairo:native
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-unlock
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         cryptsetup-initramfs,
+         initramfs-tools,
+         udev,
+         wildos-mobile-branding (>= 0.1.6)
+Description: Wild OS disk unlock screen
+ The PIN screen shown at start-up to unlock the encrypted disk, laid out as
+ the lock screen's PIN pad (lock tile, six dots, glass keypad over the blurred
+ wallpaper), drawn with LVGL straight to the display. Runs in the initramfs
+ as a cryptsetup keyscript.
+ .
+ Built on buffybox's shared display and input code, the code behind unl0kr.

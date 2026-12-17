@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wild-link
+
+Files: *
+Copyright: 2026 Wild OS
+License: GPL-3.0-or-later
+
+Files: protocols/wlr-data-control-unstable-v1.xml
+Copyright: 2018 Simon Ser, 2019 Ivan Molodetskikh
+License: MIT

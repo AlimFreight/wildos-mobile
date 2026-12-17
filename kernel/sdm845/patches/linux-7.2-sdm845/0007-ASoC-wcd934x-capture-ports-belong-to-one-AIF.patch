@@ -1,0 +1,105 @@
+From: Wild OS
+Subject: [PATCH] ASoC: codecs: wcd934x: a capture port belongs to one AIF
+
+The "AIFn_CAP Mixer SLIM TXm" controls reported tx_port_value[m] whatever
+AIF they belonged to, so a port routed to AIF1 read as on in AIF2 and
+AIF3 too. alsactl saved that, and at the next boot's restore every port
+went to AIF1 (the first control written) while AIF2 and AIF3 stayed
+empty; the use case's own "AIF2_CAP Mixer SLIM TX6" then did nothing
+because the value already matched. On the OnePlus 6T the top and headset
+microphones (SLIMBUS_1_TX, SLIMBUS_2_TX) started with no channels and
+the ADSP refused them (error 9), PipeWire dropped the HiFi profile with
+the speaker in it, and the bottom microphone ran three ports on one
+SLIMbus stream and captured silence.
+
+tx_port_value now holds the owning AIF + 1, the getter answers for its
+own AIF, and a port switched on in another AIF moves there (its mixer
+path in the old AIF is powered off), so the last write wins as the use
+case expects.
+---
+--- a/sound/soc/codecs/wcd934x.c
++++ b/sound/soc/codecs/wcd934x.c
+@@ -3769,14 +3769,15 @@
+ static int slim_tx_mixer_get(struct snd_kcontrol *kc,
+ 			     struct snd_ctl_elem_value *ucontrol)
+ {
+-	struct snd_soc_dapm_context *dapm = snd_soc_dapm_kcontrol_to_dapm(kc);
+-	struct device *dev = snd_soc_dapm_to_dev(dapm);
++	struct snd_soc_dapm_widget *widget = snd_soc_dapm_kcontrol_to_widget(kc);
++	struct device *dev = snd_soc_dapm_to_dev(widget->dapm);
+ 	struct wcd934x_codec *wcd = dev_get_drvdata(dev);
+ 	struct soc_mixer_control *mixer =
+ 			(struct soc_mixer_control *)kc->private_value;
+ 	int port_id = mixer->shift;
+ 
+-	ucontrol->value.integer.value[0] = wcd->tx_port_value[port_id];
++	ucontrol->value.integer.value[0] =
++		wcd->tx_port_value[port_id] == widget->shift + 1;
+ 
+ 	return 0;
+ }
+@@ -3791,37 +3792,39 @@
+ 	struct soc_mixer_control *mixer =
+ 			(struct soc_mixer_control *)kc->private_value;
+ 	int enable = ucontrol->value.integer.value[0];
+-	struct wcd934x_slim_ch *ch, *c;
++	struct snd_kcontrol *old_kc;
++	char name[SNDRV_CTL_ELEM_ID_NAME_MAXLEN];
++	u32 owner;
+ 	int dai_id = widget->shift;
+ 	int port_id = mixer->shift;
+ 
+-	/* only add to the list if value not set */
+-	if (enable == wcd->tx_port_value[port_id])
++	/* The port belongs to one AIF; tx_port_value holds that AIF + 1. */
++	if (enable == (wcd->tx_port_value[port_id] == dai_id + 1))
+ 		return 0;
+ 
+-	if (enable) {
+-		if (list_empty(&wcd->tx_chs[port_id].list)) {
+-			list_add_tail(&wcd->tx_chs[port_id].list,
+-				      &wcd->dai[dai_id].slim_ch_list);
+-		} else {
+-			dev_err(wcd->dev ,"SLIM_TX%d PORT is busy\n", port_id);
+-			return 0;
+-		}
+-	 } else {
+-		bool found = false;
+-
+-		list_for_each_entry_safe(ch, c, &wcd->dai[dai_id].slim_ch_list, list) {
+-			if (ch->port == port_id) {
+-				found = true;
+-				list_del_init(&wcd->tx_chs[port_id].list);
+-				break;
+-			}
+-		}
+-		if (!found)
+-			return 0;
+-	 }
++	/*
++	 * A port asked for by another AIF moves to it. ALSA state saved by
++	 * the old getter, which reported a port as on in every AIF, put all
++	 * of them on the first AIF at restore and left the others empty; the
++	 * use case's own settings now win over that.
++	 */
++	owner = wcd->tx_port_value[port_id];
++	if (enable && owner) {
++		/* Its mixer path in the AIF it leaves goes off as well. */
++		snprintf(name, sizeof(name), "AIF%d_CAP Mixer SLIM TX%d",
++			 (owner - 1) / 2 + 1, port_id);
++		old_kc = snd_soc_card_get_kcontrol(snd_soc_dapm_to_card(widget->dapm),
++						   name);
++		if (old_kc)
++			snd_soc_dapm_mixer_update_power(widget->dapm, old_kc, 0, NULL);
++	}
++
++	list_del_init(&wcd->tx_chs[port_id].list);
++	if (enable)
++		list_add_tail(&wcd->tx_chs[port_id].list,
++			      &wcd->dai[dai_id].slim_ch_list);
+ 
+-	wcd->tx_port_value[port_id] = enable;
++	wcd->tx_port_value[port_id] = enable ? dai_id + 1 : 0;
+ 	snd_soc_dapm_mixer_update_power(widget->dapm, kc, enable, update);
+ 
+ 	return 1;

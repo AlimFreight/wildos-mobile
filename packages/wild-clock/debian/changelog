@@ -1,0 +1,22 @@
+wild-clock (0.1.2) trixie; urgency=medium
+
+  * The Clock opens again: the timer's remaining seconds are their own
+    property, not Item's left anchor line, which QML refuses to override.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 12:00:00 +0000
+
+wild-clock (0.1.1) trixie; urgency=medium
+
+  * wild-alarmd notes when the next alarm is, for Adaptive charging.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 21:30:00 +0000
+
+wild-clock (0.1.0) trixie; urgency=medium
+
+  * Alarms (repeating on chosen days, or once), a timer and a stopwatch.
+    wild-alarmd wakes the phone from sleep for them with a wake alarm, and
+    the ringing screen shows over the lock screen. The alarm sound plays on
+    the alarm stream at the Alarms volume, so silent mode does not hush it;
+    Alarm vibration follows Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 18:00:00 +0000

@@ -1,0 +1,41 @@
+// The person at the phone is its owner: the actions a phone's own apps need
+// (joining and saving Wi-Fi networks, Wild OS's helpers, power, Battery
+// Saver, time and language) are theirs without an administrator password,
+// as on Android.
+// Debian gives NetworkManager's system connections only to the sudo and
+// netdev groups, and asks for an administrator otherwise: on a phone there
+// is no one to ask, and joining Wi-Fi from Settings failed with
+// "Insufficient privileges".
+//
+// Apps run in their own systemd scopes outside the logind session; polkit
+// counts them as the user's graphical session. In case it ever does not,
+// a user who has an active session right now (loginctl) counts as active.
+var wildosAppActions = [
+    "org.freedesktop.NetworkManager.",
+    "org.wildos.",
+    "org.freedesktop.login1.power-off",
+    "org.freedesktop.login1.reboot",
+    "org.freedesktop.timedate1.",
+    "org.freedesktop.hostname1.",
+    "org.freedesktop.locale1.",
+    "org.freedesktop.UPower.PowerProfiles.",
+    "net.hadess.PowerProfiles."
+];
+
+polkit.addRule(function(action, subject) {
+    var wanted = wildosAppActions.some(function(prefix) {
+        return action.id.indexOf(prefix) === 0;
+    });
+    if (!wanted)
+        return polkit.Result.NOT_HANDLED;
+    if (subject.local && subject.active)
+        return polkit.Result.YES;
+    try {
+        var state = polkit.spawn(["loginctl", "show-user", subject.user, "--property=State", "--value"]);
+        if (state.trim() === "active")
+            return polkit.Result.YES;
+    } catch (e) {
+        polkit.log("wildos-apps: " + e);
+    }
+    return polkit.Result.NOT_HANDLED;
+});

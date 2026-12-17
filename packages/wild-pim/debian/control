@@ -1,0 +1,27 @@
+Source: wild-pim
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               pkgconf,
+               qt6-base-dev,
+               qt6-base-dev-tools,
+               libical-dev,
+               libsecret-1-dev,
+               libqt6sql6-sqlite
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-pim
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         libqt6sql6-sqlite,
+         tzdata
+Recommends: gnome-keyring
+Description: Wild OS contacts and calendars store
+ The phone's own store for contacts and calendars: a small user service on
+ the session bus with SQLite storage, vCard and iCalendar import and export,
+ event reminders through the shell's notifications, and optional sync with
+ the person's own CardDAV and CalDAV servers (Nextcloud, Radicale, Fastmail
+ and others). Apps reach it only with the contacts or calendar permission.

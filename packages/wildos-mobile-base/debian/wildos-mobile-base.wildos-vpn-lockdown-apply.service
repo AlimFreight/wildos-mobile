@@ -1,0 +1,7 @@
+[Unit]
+Description=Wild OS VPN lockdown (apply the person's choice)
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos-mobile/vpn-lockdown apply

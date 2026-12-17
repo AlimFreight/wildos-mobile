@@ -1,0 +1,40 @@
+#!/bin/sh
+# Copies what the sensor DSP (SLPI) asks hexagonrpcd for out of the phone's
+# own partitions into /var/lib/droid-juicer/sensors, where Debian's
+# hexagonrpcd looks (its README's HexagonFS layout). They are OnePlus's
+# files and this phone's calibration, so they stay on the phone and never
+# go into the image. The registry has to be writable: the DSP saves its
+# calibration there.
+set -eu
+
+out=/var/lib/droid-juicer/sensors
+[ -e "$out/sensors/sns_reg.conf" ] && exit 0
+
+slot=$(sed -n 's/.*androidboot\.slot_suffix=\(_[ab]\).*/\1/p' /proc/cmdline)
+if [ -z "$slot" ] && command -v qbootctl >/dev/null; then
+    slot=_$(qbootctl -a 2>/dev/null | sed -n 's/.*[Aa]ctive slot:[[:space:]]*_*\([ab]\).*/\1/p' | head -n1)
+fi
+[ "$slot" = _a ] || [ "$slot" = _b ] || slot=_a
+
+work=$(mktemp -d)
+trap 'umount "$work/v" "$work/p" 2>/dev/null || true; rm -rf "$work"' EXIT
+mkdir -p "$work/v" "$work/p" "$work/out/sensors" "$work/out/dsp" "$work/out/socinfo"
+mount -o ro "/dev/disk/by-partlabel/vendor$slot" "$work/v"
+mount -o ro /dev/disk/by-partlabel/persist "$work/p"
+
+cp -a "$work/v/etc/sensors/config" "$work/out/sensors/config"
+cp -a "$work/v/etc/sensors/sns_reg_config" "$work/out/sensors/sns_reg.conf"
+cp -a "$work/p/sensors/registry/registry" "$work/out/sensors/registry"
+[ -d "$work/v/etc/acdbdata" ] && cp -a "$work/v/etc/acdbdata" "$work/out/acdb"
+# OnePlus keeps the DSP side libraries in lib/rfsa/adsp, not /vendor/dsp.
+for d in "$work/v/dsp" "$work/v/lib/rfsa/adsp"; do
+    [ -d "$d" ] && cp -a "$d/." "$work/out/dsp/"
+done
+for f in family machine revision soc_id; do
+    [ -r "/sys/devices/soc0/$f" ] && cat "/sys/devices/soc0/$f" > "$work/out/socinfo/$f"
+done
+
+mkdir -p "$(dirname "$out")"
+rm -rf "$out"
+mv "$work/out" "$out"
+chown -R fastrpc:fastrpc "$out"

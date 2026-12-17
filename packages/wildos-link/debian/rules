@@ -1,0 +1,33 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+# The daemon's own folder inside the fetched desktop tree (upstream.conf).
+SUBDIR := $(shell . ./upstream.conf && echo $$UPSTREAM_SUBDIR)
+
+%:
+	dh $@ --buildsystem=cmake --sourcedirectory=src/$(SUBDIR)
+
+# Qt 6 needs its build-machine tools (moc) when cross-building; the
+# self-test is arm64 code, so it is not built.
+override_dh_auto_configure:
+	dh_auto_configure -- -DQT_HOST_PATH=/usr -DBUILD_TESTING=OFF
+
+override_dh_auto_test:
+
+# The desktop's session-bus activation and user unit do not apply on the
+# phone; its system unit (debian/wildos-link.service, --type phone) and
+# system bus policy replace them.
+override_dh_auto_install:
+	dh_auto_install
+	rm -rf debian/wildos-link/usr/lib/systemd/user debian/wildos-link/usr/share/dbus-1/services
+
+# A system service on the phone (the brief: "user service on desktop,
+# system service on Mobile"), started at boot so presence and approvals
+# work from the lock screen.
+override_dh_installsystemd:
+	dh_installsystemd --name=wildos-link
+	dh_installsystemd --name=wildos-link-usb
+
+# The USB network helper is installed under its unit's name.
+execute_after_dh_install:
+	mv debian/wildos-link/usr/libexec/wildos/usb-network debian/wildos-link/usr/libexec/wildos/wildos-link-usb

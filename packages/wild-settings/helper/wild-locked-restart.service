@@ -1,0 +1,10 @@
+[Unit]
+Description=Restart the phone after it has been locked a long time
+After=systemd-logind.service
+
+[Service]
+ExecStart=/usr/libexec/wild-settings/wild-locked-restart
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

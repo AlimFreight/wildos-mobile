@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the app repositories for new apps and updates
+Documentation=file:///usr/share/doc/wild-apps
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/wild-apps refresh
+Slice=background.slice
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,5 @@
+usr/include/libfprint-2/
+usr/lib/${DEB_HOST_MULTIARCH}/libfprint-2.so
+usr/lib/${DEB_HOST_MULTIARCH}/pkgconfig/libfprint-2.pc
+usr/libexec/installed-tests/
+usr/share/installed-tests/

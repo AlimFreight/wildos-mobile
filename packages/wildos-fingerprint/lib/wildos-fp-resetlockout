@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 Wild OS contributors
+"""wildos-fp-resetlockout: clear the sensor's lockout after a PIN unlock.
+
+Run by wild-shell through pkexec (org.wildos.fingerprint.reset-lockout),
+with the PIN that just unlocked the phone on standard input. The PIN is
+checked again here, with PAM as the lock screen checks it, for the person
+pkexec names (PKEXEC_UID): polkit lets any program of the person's session
+run this, and only someone who knows the PIN may clear the count of failed
+fingers, or a finger could be tried without end. Then the bridge's
+RESETLOCKOUT (wildos-fp-ctl), which takes a fresh Gatekeeper token of the
+bridge's own.
+
+Exits 0 once the bridge has cleared it, 1 if the bridge refused or did not
+answer, 2 for a wrong PIN or a call from anywhere but pkexec.
+"""
+import ctypes
+import ctypes.util
+import os
+import pwd
+import subprocess
+import sys
+
+CTL = "/usr/lib/wildos-fp/wildos-fp-ctl"
+# The lock screen's own PIN stack (wild-shell's pam.d file).
+SERVICE = "wild-shell"
+PAM_PROMPT_ECHO_OFF, PAM_PROMPT_ECHO_ON = 1, 2
+
+
+class PamMessage(ctypes.Structure):
+    _fields_ = [("msg_style", ctypes.c_int), ("msg", ctypes.c_char_p)]
+
+
+class PamResponse(ctypes.Structure):
+    _fields_ = [("resp", ctypes.c_void_p), ("resp_retcode", ctypes.c_int)]
+
+
+CONV = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.POINTER(PamMessage)),
+                        ctypes.POINTER(ctypes.POINTER(PamResponse)), ctypes.c_void_p)
+
+
+class PamConv(ctypes.Structure):
+    _fields_ = [("conv", CONV), ("appdata_ptr", ctypes.c_void_p)]
+
+
+def pin_is_right(user, pin):
+    libpam = ctypes.CDLL(ctypes.util.find_library("pam") or "libpam.so.0")
+    libc = ctypes.CDLL(ctypes.util.find_library("c"))
+    libc.calloc.restype = ctypes.c_void_p
+    libc.calloc.argtypes = [ctypes.c_size_t, ctypes.c_size_t]
+    libc.strdup.restype = ctypes.c_void_p
+    libc.strdup.argtypes = [ctypes.c_char_p]
+
+    secret = pin.encode()
+
+    # PAM frees the replies with free(), so they come from libc's calloc.
+    @CONV
+    def converse(count, messages, replies, _data):
+        block = libc.calloc(count, ctypes.sizeof(PamResponse))
+        if not block:
+            return 5  # PAM_BUF_ERR
+        out = ctypes.cast(block, ctypes.POINTER(PamResponse))
+        for i in range(count):
+            if messages[i].contents.msg_style in (PAM_PROMPT_ECHO_OFF, PAM_PROMPT_ECHO_ON):
+                out[i].resp = libc.strdup(secret)
+        replies[0] = out
+        return 0
+
+    handle = ctypes.c_void_p()
+    conv = PamConv(converse, None)
+    libpam.pam_start.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(PamConv),
+                                 ctypes.POINTER(ctypes.c_void_p)]
+    libpam.pam_authenticate.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    libpam.pam_end.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    if libpam.pam_start(SERVICE.encode(), user.encode(), ctypes.byref(conv), ctypes.byref(handle)) != 0:
+        return False
+    rc = libpam.pam_authenticate(handle, 0)
+    libpam.pam_end(handle, rc)
+    return rc == 0
+
+
+def main():
+    uid = os.environ.get("PKEXEC_UID", "")
+    if os.geteuid() != 0 or not uid.isdigit():
+        print("run through pkexec", file=sys.stderr)
+        return 2
+    user = pwd.getpwuid(int(uid)).pw_name
+    pin = sys.stdin.readline().rstrip("\n")
+    if not pin or not pin_is_right(user, pin):
+        print("wrong PIN", file=sys.stderr)
+        return 2
+    # The bridge takes one client at a time; fprintd has let go by now
+    # (the shell releases the device before it runs this).
+    try:
+        r = subprocess.run([CTL, "--timeout", "15", "RESETLOCKOUT"], capture_output=True, text=True)
+    except OSError as e:
+        print(f"cannot run {CTL}: {e}", file=sys.stderr)
+        return 1
+    if r.returncode != 0:
+        print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "no answer from the bridge",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

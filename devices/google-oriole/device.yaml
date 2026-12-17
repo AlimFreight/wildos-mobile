@@ -1,0 +1,78 @@
+{{- $architecture := or .architecture "arm64" -}}
+
+# Google Pixel 6 (oriole). The gs101 kernel (linux-image-*, built by
+# kernel/gs101/build.sh) comes in with our packages from
+# build/<out>/debs/arm64; this adds the device's settings and points the
+# data partition at the GPT inside userdata. Google's firmware is not in
+# the image: oriole-firmware copies each phone's own at its first start.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: overlay
+    description: Device settings, udev rules and initramfs pieces
+    source: overlays
+
+  # NetworkManager runs the network; systemd-networkd must not. Its station
+  # dump over nl80211 oopses Google's bcmdhd (dhd_net2idx), which leaves the
+  # kernel's network lock held: every sandboxed service then hangs until it
+  # times out (polkit, accounts, upower...), and the session never starts.
+  - action: run
+    description: Keep systemd-networkd off (bcmdhd oops)
+    chroot: true
+    command: systemctl mask systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service
+
+  # The mainline kernel cannot wake gs101 from suspend yet: a phone that
+  # suspends with the screen off stays dark until forced to restart, and
+  # the next start then checks the data partition. The screen still goes
+  # off and on; the phone only skips the sleep it cannot wake from.
+  - action: run
+    description: No suspend until resume works on gs101
+    chroot: true
+    command: systemctl mask suspend.target sleep.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+  # Speech is only for a screen reader (0.7 s on the start's critical path).
+  # ModemManager stays on: oriole-modem brings the Shannon modem up for it.
+  - action: run
+    description: Leave out speech-dispatcher
+    chroot: true
+    command: systemctl disable speech-dispatcherd.service
+
+  - action: run
+    description: The data partition is wild-data inside userdata's GPT
+    chroot: true
+    script: setup-oriole.sh
+
+  # Development image: root on the USB serial console for bring-up.
+  - action: apt
+    description: Install sudo for the development tooling
+    recommends: false
+    packages:
+      - sudo
+
+  - action: run
+    description: Let the development user become root
+    chroot: true
+    script: ../scripts/setup-dev-root.sh
+
+  # The overlay's files come from a checkout that may not keep modes (a
+  # Windows one makes everything 777): set them as a package would.
+  - action: run
+    description: File modes of the device overlay
+    chroot: true
+    script: fix-overlay-modes.sh
+
+  - action: run
+    description: Sensors behind the AoC (rotation, light, proximity)
+    chroot: true
+    command: systemctl enable oriole-usf.service oriole-sensorproxy.service
+
+  - action: run
+    description: Firmware from the phone's own vendor partition, never shipped
+    chroot: true
+    command: systemctl enable oriole-firmware.service
+
+  - action: run
+    description: The phone bridge's USB login console and journal (development images)
+    chroot: true
+    command: systemctl enable wildos-usb-bridge.service serial-getty@ttyGS0.service

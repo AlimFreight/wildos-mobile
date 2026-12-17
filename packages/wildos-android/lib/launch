@@ -1,0 +1,19 @@
+#!/bin/sh
+# Opens an Android app, starting Android first when it is not running:
+#   /usr/libexec/wildos-android/launch app launch PACKAGE
+# (the arguments of the app's Waydroid launcher, after "waydroid"). Run by
+# wild-shell. `waydroid app launch` on its own waits for Android's platform
+# service only so long and gives up quietly while Android is still
+# starting, 35 to 45 s here, so this waits for the boot to finish first.
+# Waydroid freezes Android while none of its windows shows, and while it
+# starts none does: frozen part way, it never finished starting. So it is
+# thawed at each look until it has.
+systemctl --user start wildos-android.service || exit 1
+i=0
+until [ "$(waydroid prop get sys.boot_completed 2>/dev/null)" = 1 ]; do
+    i=$((i + 1))
+    [ "$i" -gt 90 ] && break
+    busctl --system call id.waydro.Container /ContainerManager id.waydro.ContainerManager Unfreeze >/dev/null 2>&1
+    sleep 1
+done
+exec waydroid "$@"

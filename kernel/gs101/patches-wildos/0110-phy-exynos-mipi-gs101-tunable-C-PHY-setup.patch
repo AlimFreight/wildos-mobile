@@ -1,0 +1,104 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] phy: exynos-mipi-gs101: C-PHY setup the GN1 can be tuned with
+
+The main camera (S5KGN1, C-PHY) locks and counts frames but every frame
+has start and end errors. Add cphy_profile and cphy_settle module
+parameters: the stock HAL values as captured, the same with each trio
+enabled last, and the C-PHY values of Samsung's Exynos 2100 camera driver
+for the same DCphy, so the link can be tuned live.
+---
+--- a/drivers/phy/samsung/phy-exynos-mipi-gs101.c
++++ b/drivers/phy/samsung/phy-exynos-mipi-gs101.c
+@@ -1126,14 +1126,51 @@
+  * per trio. Replayed from userspace on DCPHY0/link0 with the GN1 streaming
+  * (2026-09-21): FRM_CNT runs and the WDMA delivers 2016x1136 at 117 fps.
+  */
++/*
++ * C-PHY values to try for the GN1, picked at stream start, so the link can
++ * be tuned on the phone without a rebuild:
++ *   0: the stock HAL routine as captured (each trio enabled first)
++ *   1: the same values with the enable written last, as Samsung's own
++ *      Exynos drivers do ("Enable should be set at last")
++ *   2: Samsung's Exynos 2100 (Galaxy S21) camera driver's C-PHY branch for
++ *      this DCphy (0x0504), whose clock and data lane map and bias values
++ *      match gs101's register for register
++ * cphy_settle overrides SD_TIME_CON0's settle count when non-zero.
++ */
++static unsigned int cphy_profile = 1;
++module_param(cphy_profile, uint, 0644);
++MODULE_PARM_DESC(cphy_profile, "C-PHY setup: 0 HAL as captured, 1 HAL enable last, 2 Exynos 2100");
++static unsigned int cphy_settle;
++module_param(cphy_settle, uint, 0644);
++MODULE_PARM_DESC(cphy_settle, "C-PHY settle count override (0: by rate)");
++
++struct gs101_cphy_values {
++	u32 ana0, ana1, ana2, ana6, time1, crc1;
++};
++
++static const struct gs101_cphy_values gs101_cphy_hal = {
++	.ana0 = 0x09, .ana1 = 0x82b8, .ana2 = 0x01, .ana6 = 0x638, .time1 = 0x32, .crc1 = 0x1503,
++};
++
++static const struct gs101_cphy_values gs101_cphy_exynos2100 = {
++	.ana0 = 0xfb, .ana1 = 0xb7f9, .ana2 = 0x05, .ana6 = 0x608, .time1 = 0x34, .crc1 = 0x1501,
++};
++
+ static int gs101_dcphy_hal_cphy_set(void __iomem *regs, unsigned int lanes,
+ 				    u32 rate_msps)
+ {
++	const struct gs101_cphy_values *v = cphy_profile == 2 ? &gs101_cphy_exynos2100 : &gs101_cphy_hal;
++	bool enable_first = cphy_profile == 0;
+ 	void __iomem *bias;
+-	u32 settle = (rate_msps < 1000) ? 9 : 7;
++	u32 settle = cphy_settle ? cphy_settle & 0xff : (rate_msps < 1000) ? 9 : 7;
+ 	u32 settle_clk_sel = (rate_msps < 500) ? BIT(8) : 0;
+ 	unsigned int i;
+ 
++	/* Every trio off first, so the analog front end resets. */
++	for (i = 0; i < lanes; i++)
++		writel(0, regs + 0x0100 + i * 0x100);
++	usleep_range(200, 201);
++
+ 	bias = ioremap(0x1A4F1000, 0x1000);
+ 	if (!bias)
+ 		return -ENOMEM;
+@@ -1148,25 +1185,29 @@
+ 		void __iomem *sd = regs + 0x0100 + i * 0x100;
+ 		u32 val;
+ 
+-		writel(0x00000001, sd + 0x0000);	/* SD_GNR_CON0 = enable */
++		if (enable_first)
++			writel(0x00000001, sd + 0x0000);	/* SD_GNR_CON0 = enable */
+ 		writel(0x00001450, sd + 0x0004);	/* SD_GNR_CON1 */
+-		writel(0x00000009, sd + 0x0008);	/* SD_ANA_CON0 */
+-		writel(0x000082b8, sd + 0x000c);	/* SD_ANA_CON1 */
+-		writel(0x00000001, sd + 0x0010);	/* SD_ANA_CON2 */
++		writel(v->ana0, sd + 0x0008);		/* SD_ANA_CON0 */
++		writel(v->ana1, sd + 0x000c);		/* SD_ANA_CON1 */
++		writel(v->ana2, sd + 0x0010);		/* SD_ANA_CON2 */
+ 		writel(0x00008600, sd + 0x0014);	/* SD_ANA_CON3 */
+ 		writel(0x00004000, sd + 0x0018);	/* SD_ANA_CON4 */
+ 		writel(0x00000200, sd + 0x001c);	/* SD_ANA_CON5 */
+-		writel(0x00000638, sd + 0x0020);	/* SD_ANA_CON6 */
++		writel(v->ana6, sd + 0x0020);		/* SD_ANA_CON6 */
+ 		writel(0x00000040, sd + 0x0024);	/* SD_ANA_CON7 */
+ 		val = readl(sd + 0x0030) & ~0x1ffU;
+ 		writel(val | settle | settle_clk_sel, sd + 0x0030); /* SD_TIME_CON0 */
+-		writel(0x00000032, sd + 0x0034);	/* SD_TIME_CON1 */
+-		writel(0x00001503, sd + 0x0064);	/* +0x64 */
+-		writel(0x00000032, sd + 0x0068);	/* +0x68 */
++		writel(v->time1, sd + 0x0034);		/* SD_TIME_CON1 */
++		writel(v->crc1, sd + 0x0064);		/* SD_CRC_CON1 */
++		writel(0x00000032, sd + 0x0068);	/* SD_CRC_CON2 */
++		if (!enable_first)
++			writel(0x00000001, sd + 0x0000);	/* SD_GNR_CON0 = enable */
+ 	}
++	usleep_range(200, 201);
+ 
+-	pr_info("%s: %u trios, %u Msps -> settle %u clk_sel %u\n",
+-		__func__, lanes, rate_msps, settle, !!settle_clk_sel);
++	pr_info("%s: profile %u, %u trios, %u Msps -> settle %u clk_sel %u\n",
++		__func__, cphy_profile, lanes, rate_msps, settle, !!settle_clk_sel);
+ 	return 0;
+ }
+ 

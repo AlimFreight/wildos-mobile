@@ -1,0 +1,49 @@
+libcamera (0.7.2-1wildos6) trixie; urgency=medium
+
+  * Patch 0014: helpers and static properties for the OnePlus 6T's Sony
+    IMX519, IMX376 and IMX371, and their starting tuning files (black
+    level, white balance, exposure).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 15:20:00 +0000
+
+libcamera (0.7.2-1wildos5) trixie; urgency=medium
+
+  * Patch 0013: the AGC keeps the frame within the application's
+    FrameDurationLimits, so a viewfinder holds 30 frames a second in a
+    dim room and a still capture still gets the longer exposure.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 16:33:51 +0000
+
+libcamera (0.7.2-1wildos4) trixie; urgency=medium
+
+  * In low light the software ISP's AGC lengthens the frame (up to twice
+    the configured one, 1/15 s from 1/30 s) once the gain reaches 4x,
+    instead of going straight to full gain: a brighter, cleaner
+    viewfinder in a dim room (patch 0012).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:05:24 +0000
+
+libcamera (0.7.2-1wildos3) trixie; urgency=medium
+
+  * The software ISP's AGC takes exposure compensation (ExposureValue,
+    -2 to +2 EV), so the camera's exposure slider brightens and darkens
+    the picture.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 16:30:00 +0000
+
+libcamera (0.7.2-1wildos2) trixie; urgency=medium
+
+  * The simple pipeline holds the sensor to 30 fps when the software ISP is
+    in use: left at its shortest frame (over 100 fps on the Pixel 6), the
+    ISP worked through every frame on the CPU and the AGC could not expose
+    past about 9 ms, so pictures were dark or grainy and the phone ran hot.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 14:54:00 +0000
+
+libcamera (0.7.2-1wildos1) trixie; urgency=medium
+
+  * Package upstream 0.7.2 for Wild OS Mobile with pixel6-mainline-nura's
+    gs101 camera patches: the Pixel 6 front (IMX355) and ultra-wide
+    (IMX386) cameras through the simple pipeline and the GPU software ISP.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:00:00 +0000

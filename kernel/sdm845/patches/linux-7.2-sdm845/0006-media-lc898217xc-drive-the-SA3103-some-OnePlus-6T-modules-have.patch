@@ -1,0 +1,146 @@
+From: Wild OS
+Subject: [PATCH] media: lc898217xc: drive the SA3103 some OnePlus 6T modules have
+
+OxygenOS ships each OnePlus 6/6T rear camera module in two variants, with
+an LC898217XC or an SA3103 focus motor (vendor sensormodule files
+liteon_imx519_lc898217xc_actuator and liteon_imx519_sa3103_actuator, the
+same for the IMX376K). The device tree can describe only one, so units
+with the SA3103 had no focus: nothing answers at the LC898217XC's address.
+
+On those units the SA3103 sits at 0x0c beside the main camera and 0x0d
+beside the secondary one, on the same CCI buses and supplies, and takes the
+position as a high byte in 0x82 and a low byte in 0x83 (OxygenOS's actuator
+settings; both registers read back what is written). When the
+LC898217XC does not answer at probe and the node names an SA3103 address
+(wildos,sa3103-reg), the lens device drives that instead, so libcamera
+sees the same lens either way.
+
+The SA3103's range is taken as 10 bits: a narrower range only loses travel,
+while too wide a one would wrap.
+
+diff --git a/drivers/media/i2c/lc898217xc.c b/drivers/media/i2c/lc898217xc.c
+--- a/drivers/media/i2c/lc898217xc.c
++++ b/drivers/media/i2c/lc898217xc.c
+@@ -6,6 +6,7 @@
+ #include <linux/i2c.h>
+ #include <linux/module.h>
+ #include <linux/pm_runtime.h>
++#include <linux/property.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+ #include <media/v4l2-async.h>
+@@ -20,6 +21,9 @@
+ #define LC898217XC_MIN_FOCUS_POS 0
+ #define LC898217XC_FOCUS_STEPS 1
+ #define LC898217XC_DAC_ADDR CCI_REG16(0x84)
++#define SA3103_MAX_FOCUS_POS (1024 - 1)
++#define SA3103_DAC_MSB CCI_REG8(0x82)
++#define SA3103_DAC_LSB CCI_REG8(0x83)
+
+ static const char *const lc898217xc_supply_names[] = {
+ 	"vdd",
+@@ -31,6 +34,9 @@ struct lc898217xc {
+ 	struct v4l2_ctrl_handler ctrls;
+ 	struct v4l2_subdev sd;
+ 	struct regmap *regmap;
++	/* The SA3103 found in the LC898217XC's place, or NULL. */
++	struct regmap *sa3103;
++	u16 sa3103_addr;
+ };
+
+ static inline struct lc898217xc *sd_to_lc898217xc(struct v4l2_subdev *subdev)
+@@ -43,7 +49,12 @@ static int lc898217xc_set_dac(struct lc898217xc *lc898217xc, u16 val)
+ 	struct i2c_client *client = v4l2_get_subdevdata(&lc898217xc->sd);
+ 	int ret;
+
+-	ret = cci_write(lc898217xc->regmap, LC898217XC_DAC_ADDR, val, NULL);
++	if (lc898217xc->sa3103) {
++		ret = cci_write(lc898217xc->sa3103, SA3103_DAC_MSB, (val >> 8) & 0xff, NULL);
++		cci_write(lc898217xc->sa3103, SA3103_DAC_LSB, val & 0xff, &ret);
++	} else {
++		ret = cci_write(lc898217xc->regmap, LC898217XC_DAC_ADDR, val, NULL);
++	}
+ 	if (ret)
+ 		dev_err(&client->dev, "failed to set DAC: %d\n", ret);
+
+@@ -137,7 +148,8 @@ static int lc898217xc_init_controls(struct lc898217xc *lc898217xc)
+
+ 	v4l2_ctrl_new_std(hdl, ops, V4L2_CID_FOCUS_ABSOLUTE,
+ 		          LC898217XC_MIN_FOCUS_POS,
+-			  LC898217XC_MAX_FOCUS_POS,
++			  lc898217xc->sa3103 ? SA3103_MAX_FOCUS_POS :
++					       LC898217XC_MAX_FOCUS_POS,
+ 			  LC898217XC_FOCUS_STEPS, 0);
+
+ 	if (hdl->error)
+@@ -148,6 +160,40 @@ static int lc898217xc_init_controls(struct lc898217xc *lc898217xc)
+ 	return 0;
+ }
+
++/*
++ * With the supplies on: if the LC898217XC does not answer and the node
++ * names where an SA3103 would be, use that when it answers.
++ */
++static void lc898217xc_find_sa3103(struct lc898217xc *lc898217xc,
++				   struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct i2c_client *alt;
++	struct regmap *map;
++	u64 val;
++	u32 addr;
++
++	if (!cci_read(lc898217xc->regmap, CCI_REG8(0x84), &val, NULL))
++		return;
++	if (device_property_read_u32(dev, "wildos,sa3103-reg", &addr))
++		return;
++
++	alt = devm_i2c_new_dummy_device(dev, client->adapter, addr);
++	if (IS_ERR(alt))
++		return;
++	map = devm_cci_regmap_init_i2c(alt, 8);
++	if (IS_ERR(map))
++		return;
++	if (cci_read(map, SA3103_DAC_MSB, &val, NULL)) {
++		dev_info(dev, "no LC898217XC here, and no SA3103 at %#x either\n", addr);
++		return;
++	}
++
++	lc898217xc->sa3103 = map;
++	lc898217xc->sa3103_addr = addr;
++	dev_info(dev, "no LC898217XC here: driving the SA3103 at %#x\n", addr);
++}
++
+ static int lc898217xc_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+@@ -176,6 +222,8 @@ static int lc898217xc_probe(struct i2c_client *client)
+ 	if (ret)
+ 		return dev_err_probe(dev, ret, "failed to enable regulators\n");
+
++	lc898217xc_find_sa3103(lc898217xc, client);
++
+ 	/* Initialize controls */
+ 	ret = lc898217xc_init_controls(lc898217xc);
+ 	if (ret) {
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-common.dtsi
+@@ -1,6 +1,8 @@
+ 	rear_cam_actuator: actuator@72 {
+ 		compatible = "onnn,lc898217xc";
+ 		reg = <0x72>;
++		/* The module's other variant: lc898217xc patch 0006. */
++		wildos,sa3103-reg = <0x0c>;
+ 		vana-supply = <&main_cam_vaf>;
+ 		vdd-supply = <&cam_vio_1p8>;
+ 	};
+@@ -1,6 +1,8 @@
+ 	sub_cam_actuator: actuator@74 {
+ 		compatible = "onnn,lc898217xc";
+ 		reg = <0x74>;
++		/* The module's other variant: lc898217xc patch 0006. */
++		wildos,sa3103-reg = <0x0d>;
+ 		vana-supply = <&sub_cam_vaf>;
+ 		vdd-supply = <&cam_vio_1p8>;
+ 	};

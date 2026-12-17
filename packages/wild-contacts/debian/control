@@ -1,0 +1,27 @@
+Source: wild-contacts
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-contacts
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-pim,
+         wild-ui,
+         qml6-module-qtquick,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-models,
+         qt6-wayland
+Description: Wild OS Contacts
+ The people you call, text and email, kept in the phone's own contacts store
+ and, if you like, synced with your own CardDAV server. Your own card holds
+ the emergency information the lock screen can show.

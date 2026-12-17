@@ -1,0 +1,46 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: gs101-mipi-csis: put the CAM DVFS vote back at stop
+
+start_streaming raises the ACPM CAM domain to 400 MHz (533 MHz for the
+GN1 tests) and nothing lowered it again, so one camera open left the
+domain at that rate and voltage until the next boot. The rate before the
+vote is now kept and set back at stop, beside the INT and MIF votes.
+
+---
+--- a/drivers/media/platform/samsung/gs101-mipi-csis.c
++++ b/drivers/media/platform/samsung/gs101-mipi-csis.c
+@@ -441,6 +441,8 @@
+ 	struct clk			*mif_dvfs;
+ 	unsigned long			int_dvfs_old;
+ 	unsigned long			mif_dvfs_old;
++	/* CAM DVFS rate before start_streaming raised it, put back at stop. */
++	unsigned long			cam_dvfs_old;
+ 
+ 	/* WDMA interrupt sources seen this stream, per bit. */
+ 	u32				wdma_irqs;
+@@ -1086,6 +1088,14 @@
+ 
+ static void gs101_csis_dvfs_restore(struct gs101_csis *csis)
+ {
++	/*
++	 * Left at the streaming rate, the CAM domain stayed at 400-533 MHz for
++	 * the rest of the boot after one camera open (2026-11-29).
++	 */
++	if (csis->cam_dvfs && csis->cam_dvfs_old) {
++		clk_set_rate(csis->cam_dvfs, csis->cam_dvfs_old);
++		csis->cam_dvfs_old = 0;
++	}
+ 	if (csis->int_dvfs && csis->int_dvfs_old) {
+ 		clk_set_rate(csis->int_dvfs, csis->int_dvfs_old);
+ 		csis->int_dvfs_old = 0;
+@@ -1664,7 +1674,10 @@
+ 		unsigned long khz = csis->cphy ? gs101_csis_cam_dvfs_cphy_khz :
+ 						 gs101_csis_cam_dvfs_khz;
+ 
++		csis->cam_dvfs_old = clk_get_rate(csis->cam_dvfs);
+ 		ret = clk_set_rate(csis->cam_dvfs, khz * 1000);
++		if (ret)
++			csis->cam_dvfs_old = 0;
+ 		dev_info(csis->dev, "cam dvfs: set %lu kHz ret=%d now %lu Hz\n",
+ 			 khz, ret, clk_get_rate(csis->cam_dvfs));
+ 		ret = 0;

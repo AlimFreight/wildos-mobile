@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wild OS contributors
+"""wildos-fp-exec: start a program as root in a chroot with only some
+capabilities.
+
+    wildos-fp-exec CHROOT CAPS [NAME=VALUE...] PROGRAM [ARG...]
+
+CAPS is a comma separated list of setpriv's capability names (dac_override,
+sys_rawio...). The program gets the NAME=VALUE pairs as its whole
+environment: given to this script instead, LD_PRELOAD and the rest would
+reach the host's Python too. The chroot happens first and the bounding set is cut to CAPS
+after it, so the program, run as root, holds CAPS and nothing else: no
+CAP_SYS_CHROOT to leave the chroot by, no CAP_SETPCAP or CAP_SYS_ADMIN.
+setpriv cannot do this: it changes the bounding set before chroot runs, so
+chroot would have to keep CAP_SYS_CHROOT for the program too.
+
+For the OnePlus 6T's qseecomd (wildos-fp-fajita), which stock Android ran
+as root and which needs Android's system files on persist and the RPMB's
+SCSI commands.
+"""
+import ctypes
+import os
+import sys
+
+CAPS = (
+    "chown dac_override dac_read_search fowner fsetid kill setgid setuid setpcap "
+    "linux_immutable net_bind_service net_broadcast net_admin net_raw ipc_lock "
+    "ipc_owner sys_module sys_rawio sys_chroot sys_ptrace sys_pacct sys_admin "
+    "sys_boot sys_nice sys_resource sys_time sys_tty_config mknod lease "
+    "audit_write audit_control setfcap mac_override mac_admin syslog wake_alarm "
+    "block_suspend audit_read perfmon bpf checkpoint_restore"
+).split()
+PR_CAPBSET_DROP = 24
+PR_CAP_AMBIENT = 47
+PR_CAP_AMBIENT_CLEAR_ALL = 4
+
+
+def main():
+    if len(sys.argv) < 4:
+        print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
+        return 2
+    root, wanted, argv = sys.argv[1], sys.argv[2], sys.argv[3:]
+    env = {}
+    while argv and "=" in argv[0] and not argv[0].startswith("/"):
+        name, value = argv.pop(0).split("=", 1)
+        env[name] = value
+    if not argv:
+        print("wildos-fp-exec: no program", file=sys.stderr)
+        return 2
+    keep = set()
+    for name in filter(None, wanted.split(",")):
+        if name not in CAPS:
+            print(f"wildos-fp-exec: unknown capability {name}", file=sys.stderr)
+            return 2
+        keep.add(CAPS.index(name))
+    if os.geteuid() != 0:
+        print("wildos-fp-exec: run as root", file=sys.stderr)
+        return 2
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+    try:
+        last = int(open("/proc/sys/kernel/cap_last_cap").read())
+    except OSError:
+        last = len(CAPS) - 1
+    os.chroot(root)
+    os.chdir("/")
+    libc.prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0)
+    for cap in range(last + 1):
+        if cap in keep:
+            continue
+        if libc.prctl(PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            # A capability this kernel does not know is nothing to drop.
+            if err != 22:
+                print(f"wildos-fp-exec: cannot drop capability {cap}: {os.strerror(err)}", file=sys.stderr)
+                return 1
+    os.execve(argv[0], argv, env)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

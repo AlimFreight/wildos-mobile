@@ -1,0 +1,13 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_installsystemd:
+	dh_installsystemd
+	dh_installsystemd --name=wild-oops-restart
+
+# Files from a Windows checkout carry no modes; the script must run.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 755 debian/wildos-mobile-kernel/usr/lib/wildos-mobile/wild-oops-restart

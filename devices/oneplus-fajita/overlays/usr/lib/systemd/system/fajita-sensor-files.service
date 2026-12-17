@@ -1,0 +1,13 @@
+[Unit]
+Description=Copy the sensor DSP's files from the vendor and persist partitions
+ConditionPathExists=!/var/lib/droid-juicer/sensors/sensors/sns_reg.conf
+After=local-fs.target
+Before=hexagonrpcd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/fajita-sensor-files
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

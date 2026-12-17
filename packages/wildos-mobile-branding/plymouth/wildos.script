@@ -1,0 +1,214 @@
+# Wild OS start-up animation for Plymouth.
+#
+# Follows the "Boot splash" board on the design canvas, in two phases with
+# the PIN between them (docs/architecture.md, "Boot and unlock"):
+#
+# - Logo: from power on until the PIN, the W and the diamond stand in full
+#   colour, exactly where U-Boot drew them, so nothing moves from the
+#   bootloader to the PIN pad.
+# - Loading: from the PIN to the shell, the colour dims under a faint outline,
+#   a white trace runs round the edge and a thin white bar under the W fills
+#   towards BAR_CAP. The shell (BootFinish.qml) carries the bar on from
+#   there, completes the outline and zooms through the W into home.
+#
+# No text is ever drawn. Times are in seconds; the loading phase uses the
+# board's 14 s CSS cycle from 36 percent on (5.04 s), counted from the PIN.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+# geom.* comes from geometry.script, generated with the frames for this
+# screen width. Plymouth cannot include files, so the build appends it here.
+#GEOMETRY#
+
+screen_x = Window.GetX();
+screen_y = Window.GetY();
+screen_w = Window.GetWidth();
+
+# The assets are rendered for a fixed design width; centre them if the real
+# screen is wider.
+offset_x = screen_x + (screen_w - geom.design_w) / 2;
+canvas_x = offset_x + geom.canvas_left;
+canvas_y = screen_y + geom.canvas_top;
+
+fun place(sprite, x, y, z) {
+    sprite.SetX(x);
+    sprite.SetY(y);
+    sprite.SetZ(z);
+}
+
+fill = Sprite(Image(prefix + "fill.png"));
+place(fill, canvas_x, canvas_y, 10);
+
+base = Sprite(Image(prefix + "base.png"));
+place(base, canvas_x, canvas_y, 11);
+base.SetOpacity(0);
+
+stroke = Sprite();
+place(stroke, canvas_x, canvas_y, 12);
+stroke.SetOpacity(0);
+
+diamond_image = Image(prefix + "diamond.png");
+diamond = Sprite();
+diamond.SetZ(14);
+
+bar_track_image = Image(prefix + "bar-track.png");
+bar_fill_image = Image(prefix + "bar-fill.png");
+bar_x = offset_x + (geom.design_w - bar_track_image.GetWidth()) / 2;
+bar_y = screen_y + geom.bar_top;
+bar_track = Sprite(bar_track_image);
+place(bar_track, bar_x, bar_y, 20);
+bar_track.SetOpacity(0);
+bar_fill = Sprite();
+place(bar_fill, bar_x, bar_y, 21);
+bar_fill.SetOpacity(0);
+
+ticks = 0;
+# The tick the PIN was given on; below zero until then.
+loading_from = -1;
+shown_progress = 0;
+# Seconds after the PIN at which the bar is about two thirds of the way to
+# its cap. The Pixel 6 takes five to eight seconds from the PIN to the shell.
+bar_tau = 3;
+
+# Plymouth calls refresh at 50 Hz.
+fun seconds(t) {
+    return t / 50;
+}
+
+fun clamp01(v) {
+    if (v < 0) return 0;
+    if (v > 1) return 1;
+    return v;
+}
+
+# The design's standard curve, cubic-bezier(0.4, 0, 0.2, 1), approximated
+# closely enough for opacity and scale with a smoothstep.
+fun ease(p) {
+    p = clamp01(p);
+    return p * p * (3 - 2 * p);
+}
+
+fun ramp(t, t0, t1) {
+    return ease((t - t0) / (t1 - t0));
+}
+
+# Draw a sprite image scaled around a centre point.
+fun centred(sprite, image, cx, cy, scale) {
+    w = Math.Int(image.GetWidth() * scale);
+    h = Math.Int(image.GetHeight() * scale);
+    if (w < 1 || h < 1) {
+        sprite.SetOpacity(0);
+        return;
+    }
+    sprite.SetImage(image.Scale(w, h));
+    sprite.SetX(cx - w / 2);
+    sprite.SetY(cy - h / 2);
+}
+
+fun frame_name(sequence, i) {
+    if (i < 10) return global.prefix + sequence + "-00" + i + ".png";
+    if (i < 100) return global.prefix + sequence + "-0" + i + ".png";
+    return global.prefix + sequence + "-" + i + ".png";
+}
+
+last_stroke = "";
+fun show_stroke(name) {
+    if (name != global.last_stroke) {
+        stroke.SetImage(Image(name));
+        global.last_stroke = name;
+    }
+}
+
+dcx = canvas_x + geom.diamond_cx;
+dcy = canvas_y + geom.diamond_cy;
+centred(diamond, diamond_image, dcx, dcy, 1);
+
+fun show_logo() {
+    fill.SetOpacity(1);
+    base.SetOpacity(0);
+    stroke.SetOpacity(0);
+    diamond.SetOpacity(1);
+    bar_track.SetOpacity(0);
+    bar_fill.SetOpacity(0);
+}
+
+fun show_loading(t) {
+    # The colour dims to the shell's starting point under the outline.
+    fill.SetOpacity(1 - (1 - geom.fill_dim) * ramp(t, 0, 0.63));
+    base.SetOpacity(ramp(t, 0.14, 0.7));
+
+    # The trace runs round the edge, one lap every 1.75 s.
+    if (t < 0.42) {
+        stroke.SetOpacity(0);
+    } else {
+        n = Math.Int((t - 0.42) * 30);
+        i = n - Math.Int(n / geom.trace_frames) * geom.trace_frames;
+        show_stroke(frame_name("trace", i));
+        stroke.SetOpacity(ramp(t, 0.42, 0.84));
+    }
+
+    # The diamond pulses, 0.84 s down to 40 percent and 0.84 s back up.
+    if (t < 0.28) {
+        diamond.SetOpacity(1);
+    } else {
+        phase = (t - 0.28) / 0.84;
+        cycle = Math.Int(phase);
+        p = ease(phase - cycle);
+        if (cycle - Math.Int(cycle / 2) * 2 == 0) diamond.SetOpacity(1 - 0.6 * p);
+        else diamond.SetOpacity(0.4 + 0.6 * p);
+    }
+
+    # The bar only knows that the phone is getting on with it: it closes in
+    # on the cap and never reaches it, so the shell always moves it forward.
+    k = 1 / (1 + t / global.bar_tau);
+    target = geom.bar_cap * (1 - k * k);
+    global.shown_progress = global.shown_progress + (target - global.shown_progress) * 0.08;
+    opacity = ramp(t, 0, 0.56);
+    bar_track.SetOpacity(opacity);
+    w = Math.Int(bar_fill_image.GetWidth() * global.shown_progress);
+    if (w >= 1) {
+        bar_fill.SetImage(bar_fill_image.Scale(w, bar_fill_image.GetHeight()));
+        bar_fill.SetOpacity(opacity);
+    } else {
+        bar_fill.SetOpacity(0);
+    }
+}
+
+fun refresh() {
+    global.ticks = global.ticks + 1;
+    if (global.loading_from < 0) show_logo();
+    else show_loading(seconds(global.ticks - global.loading_from));
+}
+
+# Again after a wrong PIN: the unlock screen comes back over it, and the
+# right PIN starts the loading phase from the logo it hands over on.
+fun start_loading() {
+    global.loading_from = global.ticks;
+    global.shown_progress = 0;
+}
+
+# wild-unlock sends this as it hands the display back with the PIN.
+fun on_status(status) {
+    if (status == "wild-unlock") start_loading();
+}
+
+# A start without the unlock screen (the PIN typed over the bench bridge,
+# or a disk that was already open) still gets its loading phase.
+fun on_root_mounted() {
+    if (global.loading_from < 0) start_loading();
+}
+
+# Disk unlock is drawn by wild-unlock, not Plymouth. If Plymouth is ever asked
+# for a password anyway, it draws nothing rather than a text prompt.
+fun no_text(a, b) {
+}
+
+show_logo();
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetUpdateStatusFunction(on_status);
+Plymouth.SetRootMountedFunction(on_root_mounted);
+Plymouth.SetDisplayPasswordFunction(no_text);
+Plymouth.SetDisplayQuestionFunction(no_text);
+Plymouth.SetDisplayPromptFunction(no_text);
+Plymouth.SetDisplayMessageFunction(no_text);

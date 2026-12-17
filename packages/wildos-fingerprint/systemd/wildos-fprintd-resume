@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# From Omamobile's omamobile-fprintd-resume: restart fprintd after a wake.
+# Suspend can wedge its claim, and fingerprint attempts then fail about three
+# times a second until fprintd exits (seen on the Pixel 9a, 2026-11-01;
+# fprintd issue 173 upstream).
+[ "$1" = post ] || exit 0
+# user.slice stays frozen until this hook returns: enqueue, never wait.
+systemctl --no-block try-restart fprintd.service 2>/dev/null || true

@@ -1,0 +1,414 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wild OS contributors
+"""wildos-fp-fajita-setup: build the OnePlus 6T's fingerprint tree,
+/var/lib/wildos-fp/android, from the phone's own partitions, once.
+
+    wildos-fp-fajita-setup [--force]
+
+OnePlus's HAL module, Qualcomm's QSEE client, qseecomd, gatekeeper and
+keymaster are OnePlus's files and Wild OS never ships them: this takes them
+from the phone's vendor partition (the active slot's, else the other), and
+the trusted apps (gfp9508, sl7000) and cmnlib from its modem partition, both
+mounted read-only. Android 11's runtime (bionic, the system libraries, ICU)
+comes from wildos-android11-runtime, built from Google's AOSP GSI.
+
+The result has the layout tools/extract-fingerprint-vendor -d fajita makes
+on a PC (root/, MANIFEST, SOURCE, DEVICE), by the same rules: the entry
+points below and their DT_NEEDED closure, looked up as the sandbox's linker
+does (bionic from the runtime APEX, ICU from the ART APEX, then
+/vendor/lib64, /vendor/lib64/hw and /system/lib64), symlinks kept, every
+interpreter and symlink checked to resolve inside the tree. ELF is read
+here in Python, since the phone has no readelf.
+
+Run by wildos-fp-fajita-setup.service while the tree is missing. --force
+builds it again over an existing one (the old one is kept as android.old).
+"""
+import hashlib
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+STATE = "/var/lib/wildos-fp"
+OUT = os.path.join(STATE, "android")
+RUNTIME = "/usr/lib/wildos-android11-runtime/root"
+PARTDIR = "/dev/disk/by-partlabel"
+VENDOR_DEVICE = "OnePlus6T"
+
+# As tools/extract-fingerprint-vendor -d fajita: the HAL modules for the
+# Goodix sensor and its Silead second source, the QSEE client, qseecomd
+# and the listener libraries it opens by name, Qualcomm's gatekeeper and
+# keymaster, which the bridge drives.
+VENDOR_BINS = [
+    "lib64/hw/goodix.fod.sdm845.so",
+    "lib64/hw/silead.fod.sdm845.so",
+    "lib64/libQSEEComAPI.so",
+    "bin/qseecomd",
+    "lib64/hw/android.hardware.gatekeeper@1.0-impl-qti.so",
+    "lib64/librpmb.so",
+    "lib64/libssd.so",
+    "lib64/libqisl.so",
+    "lib64/libdrmtime.so",
+    "lib64/libqtikeymaster4.so",
+]
+VENDOR_FILES = ["build.prop", "etc/gpfspath_oem_config.xml"]
+TRUSTED_APPS = ["cmnlib", "cmnlib64", "gfp9508", "sl7000"]
+BIONIC = ["libc.so", "libm.so", "libdl.so", "libdl_android.so"]
+
+
+def say(msg):
+    print(f"wildos-fp-fajita-setup: {msg}", file=sys.stderr, flush=True)
+
+
+class Fail(Exception):
+    pass
+
+
+# --- ELF: DT_NEEDED and PT_INTERP --------------------------------------------
+
+def elf_info(path):
+    """(needed sonames, interpreter or None) of a 64-bit little-endian ELF;
+    ([], None) for anything else."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return [], None
+    phoff, = struct.unpack_from("<Q", data, 0x20)
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    loads, dynamic, interp = [], None, None
+    for i in range(phnum):
+        p_type, _, p_offset, p_vaddr, _, p_filesz, _, _ = struct.unpack_from(
+            "<IIQQQQQQ", data, phoff + i * phentsize)
+        if p_type == 1:
+            loads.append((p_vaddr, p_offset, p_filesz))
+        elif p_type == 2:
+            dynamic = (p_offset, p_filesz)
+        elif p_type == 3:
+            interp = data[p_offset:p_offset + p_filesz].split(b"\0")[0].decode()
+    if not dynamic:
+        return [], interp
+
+    def offset(vaddr):
+        for v, o, size in loads:
+            if v <= vaddr < v + size:
+                return vaddr - v + o
+        raise Fail(f"{path}: address {vaddr:#x} is in no segment")
+
+    needed, strtab = [], None
+    off, size = dynamic
+    for i in range(0, size, 16):
+        tag, val = struct.unpack_from("<qQ", data, off + i)
+        if tag == 0:
+            break
+        if tag == 1:
+            needed.append(val)
+        elif tag == 5:
+            strtab = offset(val)
+    if needed and strtab is None:
+        raise Fail(f"{path}: DT_NEEDED without DT_STRTAB")
+    names = []
+    for n in needed:
+        end = data.index(b"\0", strtab + n)
+        names.append(data[strtab + n:end].decode())
+    return names, interp
+
+
+# --- partitions --------------------------------------------------------------
+
+def active_slot():
+    try:
+        cmdline = open("/proc/cmdline").read()
+    except OSError:
+        cmdline = ""
+    for word in cmdline.split():
+        if word.startswith("androidboot.slot_suffix="):
+            slot = word.split("=", 1)[1]
+            if slot in ("_a", "_b"):
+                return slot
+    try:
+        out = subprocess.run(["qbootctl", "-a"], capture_output=True, text=True, timeout=10).stdout
+        for line in out.splitlines():
+            if "ctive slot" in line:
+                letter = line.rsplit(":", 1)[-1].strip().lstrip("_")[:1].lower()
+                if letter in ("a", "b"):
+                    return "_" + letter
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "_a"
+
+
+def mount_ro(part, where, ext4):
+    dev = os.path.join(PARTDIR, part)
+    if not os.path.exists(dev):
+        return False
+    os.makedirs(where, exist_ok=True)
+    # noload: a read-only ext4 mount that never replays the journal.
+    tries = [["-o", "ro,noload"], ["-o", "ro"]] if ext4 else [["-o", "ro"]]
+    for opts in tries:
+        if subprocess.run(["mount", *opts, dev, where], stderr=subprocess.DEVNULL).returncode == 0:
+            return True
+    return False
+
+
+def umount(where):
+    subprocess.run(["umount", where], stderr=subprocess.DEVNULL)
+
+
+def props(path):
+    out = {}
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                if "=" in line and not line.lstrip().startswith("#"):
+                    k, v = line.rstrip("\n").split("=", 1)
+                    out.setdefault(k.strip(), v.strip())
+    except OSError:
+        pass
+    return out
+
+
+# --- the closure -------------------------------------------------------------
+
+class Tree:
+    """Where a library is found in the sandbox, and where its bytes are now."""
+
+    def __init__(self, vendor, runtime):
+        self.v, self.r = vendor, runtime
+        self.picked = {}            # soname -> path in the chroot
+        self.missing = []
+
+    def disk(self, chroot_path):
+        """The file on disk behind a path in the chroot."""
+        if chroot_path.startswith("vendor/"):
+            return os.path.join(self.v, chroot_path[len("vendor/"):])
+        return os.path.join(self.r, chroot_path)
+
+    def lookup(self, name):
+        if name in BIONIC:
+            return f"apex/com.android.runtime/lib64/bionic/{name}"
+        art = f"apex/com.android.art/lib64/{name}"
+        if os.path.lexists(self.disk(art)):
+            return art
+        for d in ("vendor/lib64", "vendor/lib64/hw", "system/lib64"):
+            p = f"{d}/{name}"
+            if os.path.lexists(self.disk(p)):
+                return p
+        return None
+
+    def follow(self, chroot_path, seen=None):
+        """Resolve symlinks as they resolve inside the chroot; the final
+        path in the chroot."""
+        seen = seen or set()
+        while os.path.islink(self.disk(chroot_path)):
+            if chroot_path in seen:
+                raise Fail(f"symlink loop at /{chroot_path}")
+            seen.add(chroot_path)
+            target = os.readlink(self.disk(chroot_path))
+            if target.startswith("/"):
+                chroot_path = os.path.normpath(target).lstrip("/")
+            else:
+                chroot_path = os.path.normpath(os.path.join(os.path.dirname(chroot_path), target))
+            if chroot_path.startswith(".."):
+                raise Fail(f"a symlink points outside the tree: {target}")
+        return chroot_path
+
+    def walk(self, chroot_path):
+        real = self.follow(chroot_path)
+        if not os.path.isfile(self.disk(real)):
+            raise Fail(f"/{chroot_path} is missing")
+        for name in elf_info(self.disk(real))[0]:
+            if name in self.picked:
+                continue
+            hit = self.lookup(name)
+            if hit is None:
+                self.missing.append(name)
+                self.picked[name] = None
+                continue
+            self.picked[name] = hit
+            self.walk(hit)
+
+
+def copy_into(root, src, chroot_path):
+    dst = os.path.join(root, chroot_path)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.lexists(dst):
+        return
+    if os.path.islink(src):
+        os.symlink(os.readlink(src), dst)
+    else:
+        shutil.copyfile(src, dst)
+        shutil.copymode(src, dst)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def build(vmnt, mmnt, stage):
+    root = os.path.join(stage, "root")
+    os.makedirs(root)
+    tree = Tree(vmnt, RUNTIME)
+
+    for b in VENDOR_BINS:
+        tree.walk("vendor/" + b)
+    if tree.missing:
+        raise Fail("unresolved libraries: " + " ".join(sorted(set(tree.missing))) +
+                   " (not on this vendor partition, and wildos-android11-runtime does not carry them)")
+
+    # Android 11's runtime as the package has it, whole: its system side is
+    # what extract-fingerprint-vendor takes from the GSI for this phone.
+    for dirpath, dirnames, filenames in os.walk(RUNTIME):
+        rel = os.path.relpath(dirpath, RUNTIME)
+        for n in filenames + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]:
+            copy_into(root, os.path.join(dirpath, n), os.path.normpath(os.path.join(rel, n)))
+
+    wanted = ["vendor/" + b for b in VENDOR_BINS + VENDOR_FILES]
+    wanted += [p for p in tree.picked.values() if p and p.startswith("vendor/")]
+    for p in wanted:
+        # A vendor symlink comes with whatever it points to on vendor.
+        while True:
+            copy_into(root, tree.disk(p), p)
+            if not os.path.islink(tree.disk(p)):
+                break
+            nxt = tree.follow(p)
+            if not nxt.startswith("vendor/") or nxt == p:
+                break
+            p = nxt
+    for p in tree.picked.values():
+        if p and not p.startswith("vendor/") and not os.path.lexists(os.path.join(root, p)):
+            raise Fail(f"/{p} is not in wildos-android11-runtime")
+
+    # As the extraction makes them: the linker under the names binaries ask
+    # for, and bionic under /system/lib64 as Android has it.
+    links = {"system/bin/linker64": "/apex/com.android.runtime/bin/linker64",
+             "system/bin/bootstrap/linker64": "/apex/com.android.runtime/bin/linker64"}
+    for n in BIONIC:
+        links[f"system/lib64/{n}"] = f"/apex/com.android.runtime/lib64/bionic/{n}"
+    for link, target in links.items():
+        dst = os.path.join(root, link)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.lexists(dst):
+            os.unlink(dst)
+        os.symlink(target, dst)
+
+    # The trusted apps, where libQSEEComAPI reads them (stock mounted the
+    # modem partition's image/ there); prepare hands cmnlib to the kernel.
+    img = os.path.join(root, "vendor/firmware_mnt/image")
+    os.makedirs(img)
+    found = set()
+    for n in sorted(os.listdir(os.path.join(mmnt, "image"))):
+        base = n.rsplit(".", 1)[0]
+        if base in TRUSTED_APPS:
+            shutil.copyfile(os.path.join(mmnt, "image", n), os.path.join(img, n))
+            os.chmod(os.path.join(img, n), 0o644)
+            found.add(base)
+    if not {"cmnlib", "cmnlib64", "gfp9508"} <= found:
+        raise Fail(f"the modem partition lacks trusted apps: found {sorted(found)}")
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        for n in dirnames + filenames:
+            p = os.path.join(dirpath, n)
+            if os.path.islink(p):
+                t = os.readlink(p)
+                resolved = os.path.join(root, t.lstrip("/")) if t.startswith("/") \
+                    else os.path.join(os.path.dirname(p), t)
+                if not os.path.exists(resolved):
+                    raise Fail(f"dangling symlink in the tree: {os.path.relpath(p, root)} -> {t}")
+                continue
+            st = os.lstat(p)
+            os.chmod(p, (st.st_mode | 0o200) & ~0o022 & 0o7777)
+            if os.path.isfile(p) and "/bin/" in "/" + os.path.relpath(p, root):
+                interp = elf_info(p)[1]
+                if interp and not os.path.lexists(os.path.join(root, interp.lstrip("/"))):
+                    raise Fail(f"{os.path.relpath(p, root)} needs the interpreter {interp}")
+
+    lines = []
+    for dirpath, _, filenames in os.walk(root):
+        for n in filenames:
+            p = os.path.join(dirpath, n)
+            if os.path.islink(p):
+                continue
+            rel = os.path.relpath(p, root)
+            lines.append((rel.encode(), f"{sha256(p)} {os.lstat(p).st_mode & 0o7777:o} {rel}\n"))
+    with open(os.path.join(stage, "MANIFEST"), "w") as f:
+        f.writelines(line for _, line in sorted(lines))
+    fp = props(os.path.join(vmnt, "build.prop")).get("ro.vendor.build.fingerprint", "unknown")
+    with open(os.path.join(stage, "SOURCE"), "w") as f:
+        f.write(fp + "\n")
+    with open(os.path.join(stage, "DEVICE"), "w") as f:
+        f.write("fajita\n")
+    return len(lines), fp
+
+
+def main():
+    force = "--force" in sys.argv[1:]
+    if os.geteuid() != 0:
+        say("run as root")
+        return 2
+    if os.path.exists(OUT) and not force:
+        say(f"{OUT} exists; nothing to do (--force builds it again)")
+        return 0
+    if not os.path.isfile(os.path.join(RUNTIME, "apex/com.android.runtime/bin/linker64")):
+        say(f"no Android 11 runtime in {RUNTIME} (wildos-android11-runtime)")
+        return 1
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    slot = active_slot()
+    other = "_b" if slot == "_a" else "_a"
+    work = tempfile.mkdtemp(prefix="fp-setup.", dir="/run")
+    vmnt, mmnt = os.path.join(work, "vendor"), os.path.join(work, "modem")
+    stage = os.path.join(STATE, ".android.new")
+    shutil.rmtree(stage, ignore_errors=True)
+    try:
+        vslot = None
+        for s in (slot, other):
+            if mount_ro("vendor" + s, vmnt, True):
+                dev = props(os.path.join(vmnt, "build.prop")).get("ro.product.vendor.device")
+                if dev == VENDOR_DEVICE and os.path.isfile(os.path.join(vmnt, VENDOR_BINS[0])):
+                    vslot = s
+                    break
+                say(f"vendor{s} is for {dev or 'an unknown device'}, not {VENDOR_DEVICE}")
+                umount(vmnt)
+        if not vslot:
+            raise Fail("no OnePlus 6T vendor partition with the fingerprint HAL")
+        mslot = None
+        for s in (slot, other):
+            if mount_ro("modem" + s, mmnt, False):
+                if os.path.isfile(os.path.join(mmnt, "image/gfp9508.mdt")):
+                    mslot = s
+                    break
+                umount(mmnt)
+        if not mslot:
+            raise Fail("no modem partition with the fingerprint trusted app (image/gfp9508.mdt)")
+        say(f"reading vendor{vslot} and modem{mslot} (read-only)")
+        n, fp = build(vmnt, mmnt, stage)
+        if os.path.exists(OUT):
+            shutil.rmtree(OUT + ".old", ignore_errors=True)
+            os.rename(OUT, OUT + ".old")
+        os.rename(stage, OUT)
+        say(f"{n} files in {OUT}, from {fp}")
+        return 0
+    except (Fail, OSError) as e:
+        say(f"error: {e}")
+        shutil.rmtree(stage, ignore_errors=True)
+        return 1
+    finally:
+        umount(mmnt)
+        umount(vmnt)
+        # Only empty mount points go: never a tree that might still be mounted.
+        for d in (mmnt, vmnt, work):
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

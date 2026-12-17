@@ -1,0 +1,18 @@
+Source: hardened-malloc
+Section: libs
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Homepage: https://github.com/GrapheneOS/hardened_malloc
+Rules-Requires-Root: no
+
+Package: hardened-malloc
+Architecture: arm64 amd64
+Multi-Arch: same
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: hardened memory allocator from GrapheneOS
+ A security-focused malloc implementation with substantial hardening against
+ heap corruption. Wild OS Mobile preloads it into selected system services.
+ .
+ Ships the default and light variants under /usr/lib/hardened_malloc/.

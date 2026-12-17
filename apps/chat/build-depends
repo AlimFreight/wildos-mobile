@@ -1,0 +1,8 @@
+# Opus for voice messages, linked in statically (CMakeLists.txt).
+libopus-dev
+# TDLib: zlib and OpenSSL to link, and for a cross build its code
+# generators, built and run on the build machine (cmake/tdlib.cmake).
+zlib1g-dev
+libssl-dev
+gperf
+g++

@@ -1,0 +1,4 @@
+etc/wildos/firewall.d/input
+etc/wildos/firewall.d/forward
+usr/lib/wildos/firewall.d/input
+usr/lib/wildos/firewall.d/forward

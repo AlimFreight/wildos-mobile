@@ -1,0 +1,85 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: i2c: lm3644: the torch as an LED class device
+
+A phone shell turns the torch on through /sys/class/leds, as on any
+Linux phone; this driver offered the flash only through V4L2 controls,
+so the Pixel 6 torch switch found nothing. white:torch drives both LEDs
+in torch mode, up to about 93 mA each.
+
+---
+--- a/drivers/media/i2c/lm3644.c
++++ b/drivers/media/i2c/lm3644.c
+@@ -15,6 +15,7 @@
+ #include <linux/delay.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
++#include <linux/leds.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/property.h>
+@@ -132,6 +133,8 @@
+ 
+ 	/* caching control register to reduce redundant i2c accesses */
+ 	u8 enable_reg;
++
++	struct led_classdev torch;
+ };
+ 
+ #define to_lm3644_flash(_ctrl, _no)	\
+@@ -196,6 +199,37 @@
+ 	return rval;
+ }
+ 
++/*
++ * The torch as an LED class device, so a phone shell's torch switch finds it
++ * as on any Linux phone (/sys/class/leds/white:torch); the V4L2 controls
++ * stay for the camera. Brightness 1 to max is the chip's torch current in
++ * its 1.46 mA steps, LED1 following LED0 (torch1_override).
++ */
++static int lm3644_torch_set(struct led_classdev *cdev,
++			    enum led_brightness brightness)
++{
++	struct lm3644_flash *flash =
++		container_of(cdev, struct lm3644_flash, torch);
++	int rval;
++
++	mutex_lock(&flash->lock);
++	if (brightness == LED_OFF) {
++		rval = lm3644_mode_ctrl(flash, V4L2_FLASH_LED_MODE_NONE);
++	} else {
++		rval = regmap_update_bits(flash->regmap, REG_TORCH_LED0_BR,
++					  0x7f, brightness - 1);
++		if (!rval)
++			rval = regmap_update_bits(flash->regmap,
++						  REG_TORCH_LED1_BR, 0x7f,
++						  brightness - 1);
++		if (!rval)
++			rval = lm3644_mode_ctrl(flash,
++						V4L2_FLASH_LED_MODE_TORCH);
++	}
++	mutex_unlock(&flash->lock);
++	return rval;
++}
++
+ static int lm3644_get_ctrl(struct v4l2_ctrl *ctrl, enum lm3644_led_id led_no)
+ {
+ 	struct lm3644_flash *flash = to_lm3644_flash(ctrl, led_no);
+@@ -577,6 +611,18 @@
+ 	if (rval < 0)
+ 		goto err_led1;
+ 
++	/*
++	 * Up to 64 steps, about 93 mA per LED: a torch that stays on for
++	 * minutes, well inside what the LEDs and the phone's back take for
++	 * that long (the chip's 187 mA is for short bursts).
++	 */
++	flash->torch.name = "white:torch";
++	flash->torch.max_brightness = 64;
++	flash->torch.brightness_set_blocking = lm3644_torch_set;
++	rval = devm_led_classdev_register(&client->dev, &flash->torch);
++	if (rval < 0)
++		goto err_led1;
++
+ 	i2c_set_clientdata(client, flash);
+ 
+ 	return 0;

@@ -1,0 +1,344 @@
+#!/bin/sh
+# Root side of Wild OS Settings. Runs only through pkexec with the
+# org.wildos.settings.helper polkit action, and does only the fixed jobs
+# below; every argument is checked against a short list.
+#
+#   wild-settings-helper usb-lock|restart-locked|private-mac|firewall|ssh on|off
+#   wild-settings-helper restart-locked on HOURS
+#                                           restart after 8, 12, 18, 24 or 36
+#                                           hours locked
+#   wild-settings-helper discovery on|off   let other devices on the network
+#                                           find the phone (inbound mDNS)
+#   wild-settings-helper dns off|auto|cloudflare|quad9
+#   wild-settings-helper dns host NAME      Private DNS (systemd-resolved,
+#                                           DNS over TLS)
+#   wild-settings-helper charge-limit 80|100
+#                                           stop charging at 80% or at full,
+#                                           where the charger driver can
+#   wild-settings-helper locale LANG [FORMATS]
+#                                           the phone's own language and
+#                                           formats (/etc/default/locale)
+#   wild-settings-helper update check|download|restart
+#   wild-settings-helper update night on|off
+#                                           system updates (wild-update,
+#                                           docs/updates.md)
+#   wild-settings-helper usb none|mtp|ptp|tether|midi
+#                                           what the USB port offers a
+#                                           computer (wild-usb)
+#   wild-settings-helper netloc on|off      network location (BeaconDB)
+#   wild-settings-helper usb-role host|device
+#                                           which end controls the USB link
+#   wild-settings-helper disk-pin           the old PIN and the new one on
+#                                           standard input, a line each: the
+#                                           data partition's key follows the
+#                                           lock screen PIN (one PIN)
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+MAC_OFF=/etc/NetworkManager/conf.d/60-wildos-private-address-off.conf
+DNS_CONF=/etc/systemd/resolved.conf.d/60-wildos-private-dns.conf
+LAN_RULES=/etc/wildos/firewall.d/input/lan-discovery.nft
+RESTART_HOURS=/etc/systemd/system/wild-locked-restart.service.d/60-wildos-hours.conf
+CHARGE_LIMIT=/etc/tmpfiles.d/60-wildos-charge-limit.conf
+ADMIN_SUDOERS=/etc/sudoers.d/wildos-admin
+ADMIN_MARK=/etc/wildos/admin-access
+ADMIN_FAILS=/run/wildos/admin-pin-fails
+
+die() { echo "$*" >&2; exit 2; }
+
+switch() {
+    unit=$1 state=$2
+    if [ "$state" = on ]; then
+        systemctl enable --now "$unit"
+    else
+        systemctl disable --now "$unit"
+    fi
+}
+
+reload_firewall() {
+    if systemctl is-active --quiet wildos-firewall.service; then
+        systemctl restart wildos-firewall.service
+    fi
+}
+
+write_dns() {
+    mode=$1 servers=$2 tls=$3
+    mkdir -p "${DNS_CONF%/*}"
+    {
+        echo "# Written by Wild OS Settings: Private DNS."
+        echo "# mode: $mode"
+        echo "[Resolve]"
+        if [ -n "$servers" ]; then
+            echo "DNS=$servers"
+            # Every name goes to these servers, not the network's own.
+            echo "Domains=~."
+        fi
+        echo "DNSOverTLS=$tls"
+    } > "$DNS_CONF"
+}
+
+action=${1:-}
+case "$action" in
+    usb)
+        exec /usr/libexec/wild-settings/wild-usb "${2:-}" ;;
+    netloc)
+        # Location from nearby Wi-Fi networks and cell towers, looked up in
+        # BeaconDB (an open, privacy-minded database): faster and indoors,
+        # at the cost of BeaconDB seeing which networks are near. Nothing is
+        # ever submitted to it.
+        state=${2:-}
+        conf=/etc/geoclue/conf.d/91-wildos-network-location.conf
+        if [ "$state" = on ]; then
+            mkdir -p "${conf%/*}"
+            cat > "$conf" <<'EOF'
+# Written by Wild OS Settings: Use network location.
+[wifi]
+enable=true
+url=https://api.beacondb.net/v1/geolocate
+submit-data=false
+
+[3g]
+enable=true
+EOF
+        elif [ "$state" = off ]; then
+            rm -f "$conf"
+        else
+            die "on or off"
+        fi
+        systemctl try-restart geoclue.service ;;
+    usb-role)
+        # Which end controls the USB link, on a Type-C port that can swap.
+        role=${2:-}
+        [ "$role" = host ] || [ "$role" = device ] || die "host or device"
+        port=$(ls -d /sys/class/typec/port[0-9] 2>/dev/null | head -n1)
+        [ -n "$port" ] || die "This phone's USB port cannot swap roles."
+        echo "$role" > "$port/data_role" ;;
+    discovery)
+        state=${2:-}
+        [ "$state" = on ] || [ "$state" = off ] || die "on or off"
+        if [ "$state" = on ]; then
+            mkdir -p "${LAN_RULES%/*}" /etc/systemd/resolved.conf.d /etc/NetworkManager/conf.d
+            cat > "$LAN_RULES" <<EOF
+# Written by Wild OS Settings: Allow local network discovery (mDNS).
+udp dport 5353 ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
+udp dport 5353 ip6 saddr fe80::/10 accept
+EOF
+            # Something has to answer: resolved's mDNS responder, on every
+            # connection NetworkManager brings up.
+            printf '%s\n' "# Written by Wild OS Settings: Allow local network discovery." \
+                "[Resolve]" "MulticastDNS=yes" > /etc/systemd/resolved.conf.d/61-wildos-discovery.conf
+            printf '%s\n' "# Written by Wild OS Settings: Allow local network discovery." \
+                "[connection]" "connection.mdns=2" > /etc/NetworkManager/conf.d/61-wildos-discovery.conf
+        else
+            rm -f "$LAN_RULES" /etc/systemd/resolved.conf.d/61-wildos-discovery.conf \
+                /etc/NetworkManager/conf.d/61-wildos-discovery.conf
+        fi
+        systemctl restart systemd-resolved.service
+        nmcli general reload conf
+        reload_firewall ;;
+    dns)
+        mode=${2:-}
+        case "$mode" in
+            off) write_dns off "" no ;;
+            auto) rm -f "$DNS_CONF" ;;
+            cloudflare) write_dns cloudflare "1.1.1.1#cloudflare-dns.com 1.0.0.1#cloudflare-dns.com 2606:4700:4700::1111#cloudflare-dns.com 2606:4700:4700::1001#cloudflare-dns.com" yes ;;
+            quad9) write_dns quad9 "9.9.9.9#dns.quad9.net 149.112.112.112#dns.quad9.net 2620:fe::fe#dns.quad9.net 2620:fe::9#dns.quad9.net" yes ;;
+            host)
+                name=${3:-}
+                printf '%s' "$name" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$' || die "That is not a host name."
+                # Looked up while the current DNS still works; resolved
+                # needs the address with the name for TLS.
+                addrs=$(getent ahosts "$name" | awk '{print $1}' | sort -u | head -4)
+                [ -n "$addrs" ] || die "Could not find $name."
+                servers=""
+                for a in $addrs; do servers="$servers $a#$name"; done
+                write_dns "host $name" "${servers# }" yes ;;
+            *) die "off, auto, cloudflare, quad9 or host" ;;
+        esac
+        systemctl restart systemd-resolved.service ;;
+    locale)
+        # Debian keeps the system locale in /etc/default/locale and its
+        # systemd refuses localed's SetLocale even to root
+        # (systemd-localed-read-only.conf), so it is written here. Only a
+        # locale generated on this phone is accepted.
+        lang=${2:-} formats=${3:-$lang}
+        for l in "$lang" "$formats"; do
+            case "$l" in
+                [a-z][a-z]_[A-Z][A-Z].UTF-8|[a-z][a-z][a-z]_[A-Z][A-Z].UTF-8) ;;
+                *) die "A locale such as en_GB.UTF-8" ;;
+            esac
+            norm=$(echo "$l" | sed 's/UTF-8$/utf8/')
+            locale -a | grep -qx "$norm" || die "$l is not installed on this phone."
+        done
+        if [ "$formats" = "$lang" ]; then
+            update-locale LANG="$lang"
+        else
+            update-locale LANG="$lang" LC_NUMERIC="$formats" LC_TIME="$formats"                 LC_MONETARY="$formats" LC_PAPER="$formats" LC_MEASUREMENT="$formats"
+        fi ;;
+    charge-limit)
+        level=${2:-}
+        # Adaptive: 80% until shortly before the next alarm
+        # (wild-adaptive-charge), which sets the level from now on.
+        if [ "$level" = adaptive ]; then
+            ls /sys/class/power_supply/*/charge_control_end_threshold >/dev/null 2>&1 \
+                || die "This phone's charger cannot stop early."
+            rm -f "$CHARGE_LIMIT"
+            mkdir -p /etc/wildos
+            : > /etc/wildos/adaptive-charging
+            systemctl start wild-adaptive-charge.service
+            exit 0
+        fi
+        rm -f /etc/wildos/adaptive-charging
+        [ "$level" = 80 ] || [ "$level" = 100 ] || die "80 or 100"
+        found=
+        for f in /sys/class/power_supply/*/charge_control_end_threshold; do
+            [ -w "$f" ] || continue
+            found=$f
+            echo "$level" > "$f"
+        done
+        [ -n "$found" ] || die "This phone's charger cannot stop early."
+        # The driver forgets the level at every start; tmpfiles writes it again.
+        if [ "$level" = 100 ]; then
+            rm -f "$CHARGE_LIMIT"
+        else
+            mkdir -p "${CHARGE_LIMIT%/*}"
+            printf '%s\n' "# Written by Wild OS Settings: Charging, Limit to 80%." \
+                "w $found - - - - $level" > "$CHARGE_LIMIT"
+        fi ;;
+    usb-lock|restart-locked|private-mac|firewall|ssh)
+        state=${2:-}
+        [ "$state" = on ] || [ "$state" = off ] || die "on or off"
+        case "$action" in
+            usb-lock)
+                switch wildos-usb-lock.service "$state"
+                # With the watcher stopped, stop blocking too; it sets the
+                # policy again from the lock state when it starts.
+                if [ "$state" = off ]; then
+                    usbguard set-parameter ImplicitPolicyTarget allow >/dev/null
+                fi ;;
+            restart-locked)
+                hours=${3:-}
+                if [ -n "$hours" ]; then
+                    case "$hours" in 8|12|18|24|36) ;; *) die "8, 12, 18, 24 or 36 hours" ;; esac
+                    mkdir -p "${RESTART_HOURS%/*}"
+                    printf '%s\n' "# Written by Wild OS Settings: Auto reboot." \
+                        "[Service]" "Environment=WILD_RESTART_AFTER_HOURS=$hours" > "$RESTART_HOURS"
+                    systemctl daemon-reload
+                fi
+                switch wild-locked-restart.service "$state"
+                # Already running: it reads the hours only when it starts.
+                if [ -n "$hours" ] && [ "$state" = on ]; then
+                    systemctl restart wild-locked-restart.service
+                fi ;;
+            firewall)
+                switch wildos-firewall.service "$state" ;;
+            ssh)
+                systemctl cat ssh.service >/dev/null 2>&1 || die "The SSH server is not installed."
+                switch ssh.service "$state" ;;
+            private-mac)
+                if [ "$state" = on ]; then
+                    rm -f "$MAC_OFF"
+                else
+                    mkdir -p /etc/NetworkManager/conf.d
+                    cat > "$MAC_OFF" <<EOF
+# Written by Wild OS Settings: Private Wi-Fi address is off.
+[device]
+wifi.scan-rand-mac-address=no
+
+[connection]
+wifi.cloned-mac-address=permanent
+EOF
+                fi
+                nmcli general reload conf ;;
+        esac ;;
+    update)
+        # Checks and downloads run as system services, so they finish with
+        # Settings closed; Settings follows them in /run/wildos-update.
+        wu=/usr/lib/wildos/update/wild-update
+        [ -x "$wu" ] || die "system updates are not installed"
+        case "${2:-}" in
+            check) systemctl start --no-block wildos-update-check.service ;;
+            download) systemctl start --no-block wildos-update-download.service ;;
+            restart) exec "$wu" restart ;;
+            night|mobile)
+                state=${3:-}
+                [ "$state" = on ] || [ "$state" = off ] || die "on or off"
+                exec "$wu" "$2" "$state" ;;
+            *) die "unknown update action" ;;
+        esac ;;
+    disk-pin)
+        # Needs nothing beyond the polkit action: cryptsetup refuses unless
+        # the old PIN opens the partition. The same fixed argon2id cost as
+        # the first start (wildos-data), so every start takes as long.
+        # $2: what the new secret is. A PIN and a pattern (its points as
+        # digits) are digits; a password is anything on one line.
+        type=${2:-pin}
+        read -r old || die "no PIN"
+        read -r new || die "no new PIN"
+        case "$type" in
+            pin|pattern) case "$new" in *[!0-9]*|'') die "PINs are digits" ;; esac ;;
+            password) [ -n "$new" ] || die "no password" ;;
+            *) die "unknown lock type" ;;
+        esac
+        dev=$(cryptsetup status data 2>/dev/null | awk '$1 == "device:" { print $2 }')
+        # No encrypted data partition (a desktop session): nothing to follow.
+        [ -b "$dev" ] || exit 0
+        PBKDF_MEMORY=262144 PBKDF_ITERATIONS=4
+        # shellcheck source=/dev/null
+        [ -r /usr/lib/wildos/update/data.conf ] && . /usr/lib/wildos/update/data.conf
+        keys=$(mktemp -d /run/wild-disk-pin.XXXXXX)
+        trap 'rm -rf "$keys"' EXIT
+        printf '%s' "$old" > "$keys/old"
+        printf '%s' "$new" > "$keys/new"
+        cryptsetup luksChangeKey --batch-mode --key-file "$keys/old" \
+            --pbkdf argon2id --pbkdf-memory "$PBKDF_MEMORY" --pbkdf-parallel 4 \
+            --pbkdf-force-iterations "$PBKDF_ITERATIONS" "$dev" "$keys/new" \
+            || die "The PIN did not open the disk."
+        # The start-up unlock screen reads it from the header (keyscript).
+        cryptsetup config --subsystem "wildos-lock=$type" "$dev" ;;
+    remove)
+        # The system is one read-only image: nothing in it can be removed.
+        # Store apps are the user's own and need no root (wild-apps).
+        die "This app is part of Wild OS and cannot be removed." ;;
+    sudo)
+        # Developer options > Administrator access. Anything in the session
+        # can run this helper without a prompt, so turning sudo on checks
+        # the person's PIN here, as root, against their account (one PIN
+        # for the account and the lock screen), with a lockout against
+        # guessing. Turning it off needs nothing.
+        state=${2:-}
+        [ "$state" = on ] || [ "$state" = off ] || die "on or off"
+        user=$(id -nu "${PKEXEC_UID:?}") || die "unknown user"
+        if [ "$state" = off ]; then
+            rm -f "$ADMIN_SUDOERS" "$ADMIN_MARK"
+            exit 0
+        fi
+        [ -x /usr/bin/sudo ] || die "sudo is not installed."
+        mkdir -p "${ADMIN_FAILS%/*}"
+        fails=$(cat "$ADMIN_FAILS" 2>/dev/null || echo 0)
+        if [ "${fails:-0}" -ge 5 ] && [ -n "$(find "$ADMIN_FAILS" -mmin -10 2>/dev/null)" ]; then
+            die "Too many wrong PINs. Try again in 10 minutes."
+        fi
+        hash=$(getent shadow "$user" | cut -d: -f2)
+        # The PIN comes on stdin, never in the command line (any process
+        # can read those). perl-base is essential, and its crypt() is
+        # libcrypt's, which knows every hash passwd writes.
+        if ! IFS= read -r pin || [ -z "$hash" ] || ! printf '%s\n%s\n' "$pin" "$hash" | perl -e '
+                chomp(my $p = <STDIN>); chomp(my $h = <STDIN>);
+                exit(crypt($p, $h) eq $h ? 0 : 1)'; then
+            echo $((${fails:-0} + 1)) > "$ADMIN_FAILS"
+            sleep 2
+            die "That PIN is not right."
+        fi
+        rm -f "$ADMIN_FAILS"
+        tmp=$(mktemp)
+        printf '# Written by Wild OS Settings: Developer options, Administrator access.\n%s ALL=(ALL:ALL) ALL\n' "$user" > "$tmp"
+        visudo -cqf "$tmp" || { rm -f "$tmp"; die "Could not write the sudo rule."; }
+        install -m 0440 -o root -g root "$tmp" "$ADMIN_SUDOERS"
+        rm -f "$tmp"
+        mkdir -p "${ADMIN_MARK%/*}"
+        : > "$ADMIN_MARK"
+        chmod 0644 "$ADMIN_MARK" ;;
+    *)
+        die "unknown action" ;;
+esac

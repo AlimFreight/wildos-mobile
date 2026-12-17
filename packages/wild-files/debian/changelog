@@ -1,0 +1,10 @@
+wild-files (0.1.0) trixie; urgency=medium
+
+  * First version: shortcuts to the usual folders with how much is in each,
+    recent files, search, how full the phone is, and folders sorted by
+    name, date or size with picture thumbnails.
+  * Files open in their own app; pictures and videos open in Photos.
+  * Long press to select, then move, copy, rename or delete to the trash,
+    and make new folders.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 09:33:19 +0000

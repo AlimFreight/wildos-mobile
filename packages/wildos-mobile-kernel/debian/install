@@ -1,0 +1,4 @@
+pstore/50-wildos.conf usr/lib/systemd/pstore.conf.d/
+systemd/50-ramoops.conf usr/lib/systemd/system/systemd-pstore.service.d/
+sysctl/50-wildos-panic.conf usr/lib/sysctl.d/
+oops/wild-oops-restart usr/lib/wildos-mobile/

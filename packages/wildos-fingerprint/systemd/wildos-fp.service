@@ -1,0 +1,78 @@
+# Google's fingerprint HAL, Trusty's storage proxy, KeyMint and Gatekeeper
+# from the owner's own factory image, and the bridge fprintd's driver talks
+# to, in a sandbox: devices/google-oriole/fingerprint/README.md lists what
+# it allows and how to check it.
+#
+# One start per boot. Trusty keeps its storage state until a reboot, and a
+# storage proxy stopped and started again in one boot crashed Trusty's
+# storage app on the Pixel 7 Pro (Omamobile, FINGERPRINT-PLAN F19). So there
+# is no Restart=, the runner starts only with this boot's token from
+# wildos-fp-prepare.service, and a failed unit stays failed: the lock screen
+# uses the PIN, and a reboot starts fingerprint again.
+[Unit]
+Description=Wild OS fingerprint (Google's HAL in a sandbox, bridged to fprintd)
+Documentation=file:///usr/share/doc/wildos-fingerprint/README.md
+ConditionPathExists=/var/lib/wildos-fp/android/root
+Requires=wildos-fp-prepare.service
+After=wildos-fp-prepare.service
+
+[Service]
+ExecStart=/usr/lib/wildos-fp/wildos-fp-chroot start
+ExecStop=/usr/lib/wildos-fp/wildos-fp-chroot stop
+ExecStopPost=/usr/lib/wildos-fp/wildos-fp-chroot cleanup
+# ExecStop hands TERM to the runner (unshare would not pass it on): it
+# stops the bridge and the HALs first and the storage proxy last; whatever
+# is left after the timeout gets KILL.
+KillMode=mixed
+TimeoutStopSec=30
+Restart=no
+
+# No network at all: a namespace of its own with only a loopback that is
+# down, and only Unix sockets (the bridge's, binder needs none) and netlink
+# (the sensor's interrupts, NETLINK protocol 25 from goodix_fp).
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+PrivateIPC=yes
+ProtectHostname=yes
+
+# Everything read-only except the stack's own state and runtime directories,
+# no home directories, no /tmp of the host's.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wildos-fp /run/wildos-fp /run/wildos-fp-ui
+# The panel's LHBM switch, the only kernel attribute the stack writes.
+ReadWritePaths=-/sys/bus/mipi-dsi/devices/1c2c0000.dsi.0/local_hbm
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+
+# Only these devices can be opened (the cgroup's device filter, whatever
+# path a node is reached by), on top of the runner's private /dev that
+# holds nothing else. m: the runner makes the chroot's own nodes.
+DevicePolicy=closed
+DeviceAllow=/dev/trusty-ipc-dev0 rwm
+DeviceAllow=/dev/goodix_fp rwm
+DeviceAllow=/dev/wildos-fp/rpmb rwm
+DeviceAllow=/dev/dma_heap/system rwm
+DeviceAllow=/dev/wildos-fp/touch rm
+DeviceAllow=char-binder rw
+
+# The runner is root: it mounts the chroot, makes its device nodes, drops
+# every Android process and the bridge to the wildos-fp user, and signals
+# them. Nothing it starts keeps a capability.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_CHROOT CAP_SYS_RAWIO CAP_SETUID CAP_SETGID CAP_MKNOD CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_KILL CAP_SYS_NICE
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=mnt pid net ipc uts
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @obsolete @raw-io @reboot @swap
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+/build/
+*.img
+*.img.xz
+*.img.bmap
+*.qcow2
+*.tar.gz
+__pycache__/
+
+# Scratch disk debos leaves behind when an image build is interrupted.
+fake-scratch.img.*
+# Local coding-agent session data and worktrees.
+/.claude/
+# Static probe binaries, rebuilt by devices/google-oriole/fingerprint/build.sh.
+/devices/google-oriole/fingerprint/out/
+/research_notes/
+/reports/

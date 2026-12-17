@@ -1,0 +1,5 @@
+# Debian's patches from neard 0.20-3. 0003 is the one the phone needs: the
+# unit gets an [Install] section, so neard starts at boot.
+0001-test-neardutils-Add-script-header.patch
+0002-Makefile.am-Add-neard-ui.py-to-be-installed-as-test.patch
+0003-neard.service.in-Install-in-multi-user.target.patch

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a Wild OS update once a day
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=1d
+RandomizedDelaySec=4h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

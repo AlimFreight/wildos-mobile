@@ -1,0 +1,26 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+override_dh_installsystemd:
+	dh_installsystemd --name=wildos-firewall
+	dh_installsystemd --name=wildos-vpn-lockdown
+	dh_installsystemd --name=wildos-vpn-lockdown-apply
+	dh_installsystemd --name=wildos-privacy-camera
+	dh_installsystemd --name=wildos-power-profile
+
+override_dh_installsystemduser:
+	dh_installsystemduser --name=wild-privacy-microphone
+	dh_installsystemduser --name=wild-power-saver
+
+# Files from a Windows checkout carry no modes; the scripts must run.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 755 debian/wildos-mobile-base/usr/lib/wildos-mobile/vpn-lockdown \
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/wild-privacy-guard \
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/wildos-power-profile \
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/wild-power-saver \
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/generate-locales
+	# NetworkManager ignores connection profiles anyone else can read.
+	chmod 600 debian/wildos-mobile-base/usr/lib/NetworkManager/system-connections/mobile-data.nmconnection

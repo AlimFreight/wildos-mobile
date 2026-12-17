@@ -1,0 +1,9 @@
+wild-pim (0.1.0) trixie; urgency=medium
+
+  * First version (D101): contacts and calendars in one SQLite store behind
+    org.wildos.Pim, vCard and iCalendar import and export, recurrence and
+    time zones through libical, reminders as notifications, and sync with
+    the person's own CardDAV and CalDAV servers, passwords in the login
+    keyring. Sandboxed apps reach it only through wild-apps' broker.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:30:00 +0000

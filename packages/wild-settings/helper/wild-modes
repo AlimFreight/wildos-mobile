@@ -1,0 +1,112 @@
+#!/usr/bin/python3
+"""Turns Do not disturb on and off on the schedules in Settings > Modes.
+
+Runs as the user from wild-modes.timer, which Settings writes into
+~/.config/systemd/user with one OnCalendar line per start and end time.
+Reads ~/.config/wildos/modes.conf and flips doNotDisturb in shell.conf,
+which the shell follows. Like Android, a schedule only acts at its edges:
+Do not disturb turned on by hand stays on, and a schedule only turns off
+what it turned on itself (remembered in ~/.local/state/wildos/modes-state).
+"""
+import datetime
+import os
+import re
+import sys
+
+DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+STATE = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+
+
+def read_ini(path):
+    """QSettings INI as {"group/key": "value"}; [General] keys have no group."""
+    values, group = {}, ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    group = "" if line == "[General]" else line[1:-1] + "/"
+                elif "=" in line and not line.startswith(("#", ";")):
+                    key, value = line.split("=", 1)
+                    values[group + key.strip()] = value.strip().strip('"')
+    except FileNotFoundError:
+        pass
+    return values
+
+
+def minutes(text, fallback):
+    m = re.match(r"^(\d{1,2}):(\d{2})$", text or "")
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else fallback
+
+
+def inside(conf, prefix, switch, now):
+    if conf.get(f"{prefix}/{switch}", "false") != "true":
+        return False
+    start = minutes(conf.get(f"{prefix}/start"), 22 * 60)
+    end = minutes(conf.get(f"{prefix}/end"), 7 * 60)
+    days = [d.strip() for d in conf.get(f"{prefix}/days", ",".join(DAYS)).split(",") if d.strip()]
+    t = now.hour * 60 + now.minute
+    today = DAYS[now.weekday()]
+    yesterday = DAYS[(now.weekday() - 1) % 7]
+    if start == end:
+        return today in days
+    if start < end:
+        return today in days and start <= t < end
+    # Overnight: the window belongs to the day it starts on.
+    return (t >= start and today in days) or (t < end and yesterday in days)
+
+
+def set_dnd(on):
+    path = os.path.join(CONFIG, "wildos", "shell.conf")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    if "[General]" not in lines:
+        lines = ["[General]"] + ([""] if lines else []) + lines
+    start = lines.index("[General]")
+    end = start + 1
+    while end < len(lines) and not lines[end].startswith("["):
+        end += 1
+    entry = "doNotDisturb=" + ("true" if on else "false")
+    for i in range(start + 1, end):
+        if lines[i].split("=", 1)[0].strip() == "doNotDisturb":
+            lines[i] = entry
+            break
+    else:
+        while end > start + 1 and not lines[end - 1].strip():
+            end -= 1
+        lines.insert(end, entry)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".modes"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, path)
+
+
+def main():
+    conf = read_ini(os.path.join(CONFIG, "wildos", "modes.conf"))
+    now = datetime.datetime.now()
+    want = inside(conf, "dnd", "schedule", now) or inside(conf, "bedtime", "enabled", now)
+    state_path = os.path.join(STATE, "wildos", "modes-state")
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            ours = f.read().strip() == "on"
+    except FileNotFoundError:
+        ours = False
+    if want and not ours:
+        set_dnd(True)
+        ours = True
+    elif not want and ours:
+        set_dnd(False)
+        ours = False
+    os.makedirs(os.path.dirname(state_path), exist_ok=True)
+    with open(state_path, "w", encoding="utf-8") as f:
+        f.write("on\n" if ours else "off\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

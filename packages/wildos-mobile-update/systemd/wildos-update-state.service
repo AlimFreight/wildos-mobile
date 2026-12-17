@@ -1,0 +1,12 @@
+[Unit]
+Description=Record which Wild OS version started
+After=local-fs.target
+ConditionPathExists=/dev/disk/by-partlabel/boot_a
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos/update/wild-update boot
+
+[Install]
+WantedBy=multi-user.target

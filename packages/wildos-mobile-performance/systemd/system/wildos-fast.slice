@@ -1,0 +1,8 @@
+[Unit]
+Description=Wild OS services that must answer quickly
+
+# Outside system.slice, whose services wildos-perfd keeps to the small cores
+# (sys_uclamp_max): the fingerprint stack, so a touch unlocks at once, and
+# Android while one of its apps is on screen.
+[Slice]
+CPUWeight=100

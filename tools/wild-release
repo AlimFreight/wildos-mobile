@@ -1,0 +1,753 @@
+#!/usr/bin/env python3
+"""Turns a built system into signed Wild OS releases, and publishes them.
+
+    tools/wild-release keygen [--dir build/keys] [--kind development|release]
+        Makes the development update keys if there are none: a certificate
+        authority (update-ca.pem, the phone's keyring) and a signing key and
+        certificate it issued (update-signing.key, update-signing.pem).
+        Development only; they stay under build/, which git ignores.
+
+    tools/wild-release image --device DEV --artifacts DIR --version V [--keys DIR] [--no-disk]
+        From the image build's DIR/<name>.system.erofs and boot files: the
+        verity-sealed system image, the signed boot image and the signed
+        update bundle, in DIR/release/<V>/. Unless --no-disk, also the disk
+        image DIR/<name>.img with both slots laid out and the release in
+        slot a (devices that boot from a disk image: the qemu devices).
+
+    tools/wild-release factory --device DEV --artifacts DIR --version V [--keys DIR]
+        The factory bundle (docs/installer.md) for a release already in
+        DIR/release/<V>/: the images, signed manifest.json and flash-all
+        scripts the web installer and the command line install from.
+
+    tools/wild-release publish --repo DIR --release RELDIR [--notes TEXT]... [--keys DIR]
+        Adds a release to a static update directory (any web host can serve
+        it): the bundle, its block list, and a new signed index.json with
+        the download size from every earlier release.
+
+    tools/wild-release serve --repo DIR [--port 8780] [--log FILE]
+        Serves an update directory over HTTP with range requests (what RAUC
+        streams with), logging the bytes sent for every request. For testing:
+        the emulator reaches it at 10.0.2.2.
+
+Runs inside the build container (tools/build.sh image calls `image`).
+See docs/updates.md.
+"""
+
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import struct
+import sys
+import tempfile
+import uuid
+import threading
+import time
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BLOCK = 4096
+
+# GPT partition types of the Android partitions on Qualcomm phones, so the
+# virtual phones' table has the same structure as a OnePlus 6T's.
+TYPE_BOOT = "20117F86-E985-4357-B9EE-374BC1D8487D"
+TYPE_SYSTEM = "97D7B011-54DA-4835-B3C4-917AD6E73D74"
+TYPE_USERDATA = "1B81E7E6-F50D-419B-A739-2AEEF8DA3335"
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def device_conf(device):
+    """device.conf is shell; read it the way tools/build.sh does."""
+    path = os.path.join(REPO_ROOT, "devices", device, "device.conf")
+    out = subprocess.run(["bash", "-c", f'set -a; . "{path}"; env -0'], check=True,
+                         capture_output=True).stdout.decode()
+    return {k: v for k, v in (e.split("=", 1) for e in out.split("\0") if "=" in e)
+            if k.startswith("DEVICE_")}
+
+
+def size_bytes(s):
+    m = re.fullmatch(r"(\d+)\s*(B|KiB|MiB|GiB|KB|MB|GB)?", s.strip())
+    if not m:
+        raise SystemExit(f"wild-release: cannot read size '{s}'")
+    unit = {"B": 1, None: 1, "KiB": 1 << 10, "MiB": 1 << 20, "GiB": 1 << 30,
+            "KB": 10**3, "MB": 10**6, "GB": 10**9}[m.group(2)]
+    return int(m.group(1)) * unit
+
+
+def keygen(args):
+    d = args.dir
+    os.makedirs(d, exist_ok=True)
+    ca_key, ca = os.path.join(d, "update-ca.key"), os.path.join(d, "update-ca.pem")
+    key, cert = os.path.join(d, "update-signing.key"), os.path.join(d, "update-signing.pem")
+    if os.path.exists(key) and os.path.exists(cert) and os.path.exists(ca):
+        print("kept the update keys in", d)
+        return
+    old = os.umask(0o077)
+    try:
+        run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", ca_key])
+        run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key])
+    finally:
+        os.umask(old)
+    run(["openssl", "req", "-x509", "-new", "-key", ca_key, "-out", ca, "-days", "3650",
+         "-subj", f"/O=Wild OS/CN=Wild OS {args.kind} update CA",
+         "-addext", "basicConstraints=critical,CA:TRUE",
+         "-addext", "keyUsage=critical,keyCertSign,cRLSign"])
+    with tempfile.TemporaryDirectory() as t:
+        csr, ext = os.path.join(t, "req.csr"), os.path.join(t, "ext.cnf")
+        run(["openssl", "req", "-new", "-key", key, "-out", csr,
+             "-subj", f"/O=Wild OS/CN=Wild OS {args.kind} update signing"])
+        with open(ext, "w") as f:
+            f.write("basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n")
+        run(["openssl", "x509", "-req", "-in", csr, "-CA", ca, "-CAkey", ca_key,
+             "-CAcreateserial", "-out", cert, "-days", "3650", "-extfile", ext])
+    print(f"made the {args.kind} update keys in", d)
+
+
+def sign_file(path, keys):
+    sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", os.path.join(keys, "update-signing.key"), path],
+                         check=True, capture_output=True).stdout
+    return sig
+
+
+def make_boot_image(conf, kernel, initrd, cmdline, out, keys):
+    """An Android boot image (what Qualcomm's bootloader loads), with a
+    signature footer the qemu bootloader checks (image/qemu-bootloader/init)."""
+    unsigned = out + ".unsigned"
+    extra = conf.get("DEVICE_BOOTIMG_ARGS", "--pagesize 4096").split()
+    run(["mkbootimg", "--kernel", kernel, "--ramdisk", initrd, "--cmdline", cmdline,
+         "--header_version", "0", *extra, "-o", unsigned])
+    size = os.path.getsize(unsigned)
+    if size % BLOCK:
+        with open(unsigned, "ab") as f:
+            f.write(b"\0" * (BLOCK - size % BLOCK))
+        size = os.path.getsize(unsigned)
+    sig = sign_file(unsigned, keys)
+    footer = bytearray(BLOCK)
+    footer[0:8] = b"WILDSIG1"
+    footer[8:24] = b"%016d" % size
+    footer[24:32] = b"%08d" % len(sig)
+    footer[512:512 + len(sig)] = sig
+    with open(out, "wb") as f, open(unsigned, "rb") as u:
+        shutil.copyfileobj(u, f)
+        f.write(footer)
+    os.remove(unsigned)
+    return size
+
+
+def make_uboot_boot_image(conf, art, name, cmdline, out):
+    """The boot slot of a phone booted through our U-Boot (the Pixel 6): an
+    ext2 filesystem, 4096-byte blocks, with what U-Boot's boot_wild loads.
+    cmdline.env holds the command line as a U-Boot variable, which U-Boot
+    appends to the stock bootloader's. No signature footer: the bundle is
+    signed, and the stock bootloader checks U-Boot, not this."""
+    staging = tempfile.mkdtemp(prefix="wild-boot-")
+    shutil.copyfile(os.path.join(art, f"{name}.vmlinuz"), os.path.join(staging, "vmlinuz"))
+    shutil.copyfile(os.path.join(art, f"{name}.boot-initrd"), os.path.join(staging, "initramfs"))
+    shutil.copyfile(os.path.join(art, f"{name}.dtb"), os.path.join(staging, "gs101-oriole.dtb"))
+    with open(os.path.join(staging, "cmdline.env"), "w") as f:
+        f.write(f"wild_bootargs={cmdline}\n")
+    if os.path.exists(out):
+        os.remove(out)
+    with open(out, "wb") as f:
+        f.truncate(size_bytes(conf["DEVICE_BOOT_SIZE"]))
+    # A fixed UUID and timestamp, so an unchanged kernel gives unchanged
+    # blocks and an update does not download it again.
+    env = dict(os.environ, E2FSPROGS_FAKE_TIME="1", SOURCE_DATE_EPOCH="1")
+    fs_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, "wildos-boot:" + name))
+    run(["mkfs.ext2", "-q", "-b", "4096", "-L", "wildos-boot", "-U", fs_uuid,
+         "-E", "hash_seed=" + fs_uuid, "-d", staging, out], env=env)
+    shutil.rmtree(staging)
+    return os.path.getsize(out)
+
+
+def make_system_image(erofs, out, compatible):
+    """The erofs image with its dm-verity hash tree after it. Returns
+    (data bytes, root hash)."""
+    shutil.copyfile(erofs, out)
+    data = os.path.getsize(out)
+    if data % BLOCK:
+        raise SystemExit("wild-release: the erofs image is not a whole number of blocks")
+    # A fixed salt per device: the hash tree of an unchanged block is the
+    # same from one release to the next, so updates do not download it again.
+    salt = hashlib.sha256(("wildos-system:" + compatible).encode()).hexdigest()
+    r = run(["veritysetup", "format", "--data-block-size", str(BLOCK), "--hash-block-size", str(BLOCK),
+             "--data-blocks", str(data // BLOCK), "--hash-offset", str(data), "--salt", salt,
+             out, out], capture_output=True, text=True)
+    root = re.search(r"Root hash:\s*([0-9a-f]+)", r.stdout).group(1)
+    size = os.path.getsize(out)
+    if size % BLOCK:
+        with open(out, "ab") as f:
+            f.write(b"\0" * (BLOCK - size % BLOCK))
+    return data, root
+
+
+def block_hashes(*paths):
+    """The first 16 bytes of each 4 KiB block's SHA-256, for working out
+    what an update downloads."""
+    out = bytearray()
+    for p in paths:
+        with open(p, "rb") as f:
+            while True:
+                b = f.read(BLOCK)
+                if not b:
+                    break
+                out += hashlib.sha256(b.ljust(BLOCK, b"\0")).digest()[:16]
+    return bytes(out)
+
+
+def image(args):
+    conf = device_conf(args.device)
+    name = f"wildos-mobile-{args.device}"
+    art = args.artifacts
+    compatible = conf.get("DEVICE_COMPATIBLE", name)
+    rel = os.path.join(art, "release", args.version)
+    shutil.rmtree(rel, ignore_errors=True)
+    os.makedirs(rel)
+
+    system = os.path.join(rel, "system.img")
+    data, roothash = make_system_image(os.path.join(art, f"{name}.system.erofs"), system, compatible)
+    slot_size = size_bytes(conf["DEVICE_SYSTEM_SIZE"])
+    if os.path.getsize(system) > slot_size:
+        raise SystemExit(f"wild-release: system image {os.path.getsize(system)} bytes, slot {slot_size}")
+
+    with open(os.path.join(art, f"{name}.boot-cmdline")) as f:
+        base = f.read().split()
+    cmdline = ["root=/dev/mapper/data", "rw", *base,
+               f"wildos.usrhash={roothash}", f"wildos.usrsize={data}"]
+    if conf.get("DEVICE_DEV") == "1":
+        cmdline.append("wildos.dev=1")
+    boot = os.path.join(rel, "boot.img")
+    if conf.get("DEVICE_BOOT_FORMAT") == "uboot-ext2":
+        make_uboot_boot_image(conf, art, name, " ".join(cmdline), boot)
+    else:
+        make_boot_image(conf, os.path.join(art, f"{name}.vmlinuz"), os.path.join(art, f"{name}.boot-initrd"),
+                        " ".join(cmdline), boot, args.keys)
+    if os.path.getsize(boot) > size_bytes(conf["DEVICE_BOOT_SIZE"]):
+        raise SystemExit("wild-release: the boot image does not fit its partition")
+
+    bundle_dir = tempfile.mkdtemp(prefix="wild-release-")
+    shutil.copyfile(system, os.path.join(bundle_dir, "system.img"))
+    shutil.copyfile(boot, os.path.join(bundle_dir, "boot.img"))
+    with open(os.path.join(bundle_dir, "manifest.raucm"), "w") as f:
+        f.write(f"""[update]
+compatible={compatible}
+version={args.version}
+description=Wild OS Mobile {args.version}
+build={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+
+[bundle]
+format=verity
+
+[image.system]
+filename=system.img
+adaptive=block-hash-index
+
+[image.boot]
+filename=boot.img
+adaptive=block-hash-index
+""")
+    bundle = os.path.join(rel, f"{name}-{args.version}.raucb")
+    # The images are compressed already (erofs, the kernel, the initramfs),
+    # and RAUC fetches single blocks of a streamed bundle: store them in
+    # small uncompressed squashfs blocks, so a changed 4 KiB block costs
+    # about 4 KiB to fetch.
+    run(["rauc", "bundle", "--cert", os.path.join(args.keys, "update-signing.pem"),
+         "--key", os.path.join(args.keys, "update-signing.key"),
+         "--keyring", os.path.join(args.keys, "update-ca.pem"),
+         "--mksquashfs-args=-noI -noD -noF -noX -b 4K", bundle_dir, bundle])
+    shutil.rmtree(bundle_dir)
+    with open(os.path.join(rel, "blocks"), "wb") as f:
+        f.write(block_hashes(system, boot))
+    info = {"version": args.version, "compatible": compatible, "device": args.device,
+            "bundle": os.path.basename(bundle), "bundle_size": os.path.getsize(bundle),
+            "system_bytes": os.path.getsize(system), "system_data_bytes": data,
+            "boot_bytes": os.path.getsize(boot), "roothash": roothash}
+    with open(os.path.join(rel, "release.json"), "w") as f:
+        json.dump(info, f, indent=1)
+    print(json.dumps(info, indent=1))
+
+    if conf.get("DEVICE_INSTALL") == "fastboot":
+        factory(conf, args.device, args.version, rel, system, boot, args.keys)
+    elif args.no_disk:
+        pass
+    elif conf.get("DEVICE_BOOT_FORMAT") == "uboot-ext2":
+        userdata_disk(conf, name, art, system, boot)
+        if conf.get("DEVICE_INSTALL") == "fastboot-userdata":
+            factory_userdata(conf, args.device, args.version, rel,
+                             os.path.join(art, f"{name}.userdata.simg"), args.keys)
+    else:
+        disk(conf, name, art, system, boot)
+
+
+def factory_cmd(args):
+    """The factory bundle for a release already built (tools/wild-release
+    factory): the 6T's from the release's own images, the Pixel's from the
+    userdata image the same image build left in the artifacts."""
+    conf = device_conf(args.device)
+    rel = os.path.join(args.artifacts, "release", args.version)
+    if not os.path.exists(os.path.join(rel, "release.json")):
+        raise SystemExit(f"wild-release: no release {args.version} in {args.artifacts}")
+    if conf.get("DEVICE_INSTALL") == "fastboot":
+        factory(conf, args.device, args.version, rel, os.path.join(rel, "system.img"),
+                os.path.join(rel, "boot.img"), args.keys)
+    elif conf.get("DEVICE_INSTALL") == "fastboot-userdata":
+        simg = os.path.join(args.artifacts, f"wildos-mobile-{args.device}.userdata.simg")
+        if os.path.getmtime(simg) < os.path.getmtime(os.path.join(rel, "release.json")) - 3600:
+            raise SystemExit(f"wild-release: {simg} is older than release {args.version}")
+        factory_userdata(conf, args.device, args.version, rel, simg, args.keys)
+    else:
+        raise SystemExit(f"wild-release: {args.device} has no fastboot install (DEVICE_INSTALL)")
+
+
+# What an install does on a phone that boots from its own partitions, in
+# order. flash-all.sh, flash-all.bat and the web installer all run this
+# list from manifest.json, so the three cannot drift apart.
+# - dtbo goes first, on both slots: the bootloader merges it into whatever
+#   device tree it starts and then refuses a mainline kernel, the helper's
+#   included.
+# - "helper" boots helper-<current slot>.img from RAM, which copies the
+#   running slot's firmware to the other slot, checks the copy and
+#   restarts into fastboot (devices/oneplus-fajita/helper/init).
+# - The release goes on both slots; the data partition is erased and made
+#   on first start.
+FASTBOOT_STEPS = [
+    ["erase", "dtbo_a"],
+    ["erase", "dtbo_b"],
+    ["helper"],
+    ["flash", "boot_a", "boot.img"],
+    ["flash", "boot_b", "boot.img"],
+    ["flash", "system_a", "system.img"],
+    ["flash", "system_b", "system.img"],
+    ["erase", "userdata"],
+    ["set_active", "a"],
+]
+
+
+def helper_images(conf, device, out):
+    """helper-a.img and helper-b.img: the install helper with its source
+    slot written into the placeholder its command line ends with."""
+    helper = conf.get("DEVICE_HELPER_IMAGE")
+    if not helper:
+        return []
+    helper = os.path.join(REPO_ROOT, helper)
+    if not os.path.exists(helper):
+        raise SystemExit(f"wild-release: no install helper at {helper} (devices/{device}/helper/make-helper.sh)")
+    with open(helper, "rb") as f:
+        img = f.read()
+    mark = b"wildos.fwsrc=x"
+    at = img.find(mark, 0, 4096)
+    if at < 0:
+        raise SystemExit("wild-release: the helper's command line has no wildos.fwsrc=x")
+    names = []
+    for slot in "ab":
+        name = f"helper-{slot}.img"
+        with open(os.path.join(out, name), "wb") as f:
+            f.write(img[:at] + f"wildos.fwsrc={slot}".encode() + img[at + len(mark):])
+        names.append(name)
+    return names
+
+
+def factory(conf, device, version, rel, system, boot, keys):
+    """The factory bundle (docs/installer.md) for a phone that runs from
+    its own boot and system partitions: the images, manifest.json with each
+    image's size and sha256 and the install steps, its signature, and the
+    command line installers."""
+    def fill(out):
+        shutil.copyfile(boot, os.path.join(out, "boot.img"))
+        # Android sparse format: fastboot.js turns a raw image into a sparse
+        # one in memory before splitting it to the phone's download size,
+        # which for a 2 GB system image is more than a browser tab should hold.
+        run(["img2simg", system, os.path.join(out, "system.img")])
+        return ["boot.img", "system.img"] + helper_images(conf, device, out)
+    write_bundle(conf, device, version, rel, keys, fill,
+                 lambda names: [s for s in FASTBOOT_STEPS if s != ["helper"] or len(names) > 2])
+
+
+# What an install does on the Pixel 6 (devices/google-oriole/install.ps1):
+# - vbmeta on both slots with verification off, or the bootloader refuses
+#   U-Boot in boot_a/boot_b. Ours carries no descriptors and nothing of
+#   Google's, only the flags.
+# - U-Boot in boot_a and boot_b; stock vendor_boot and dtbo stay, which
+#   U-Boot takes the firmware's memory carve-outs from.
+# - userdata holds the A/B layout with the release in slot a; writing it
+#   erases everything else on the phone.
+USERDATA_STEPS = [
+    ["flash", "vbmeta_a", "vbmeta.img"],
+    ["flash", "vbmeta_b", "vbmeta.img"],
+    ["flash", "boot_a", "u-boot-a.img"],
+    ["flash", "boot_b", "u-boot-b.img"],
+    ["flash", "userdata", "userdata.img"],
+    ["set_active", "a"],
+]
+
+
+def vbmeta_off():
+    """A vbmeta image with no descriptors and verification and verity off
+    (flags 3): byte for byte what avbtool 1.3.0's make_vbmeta_image --flags 3
+    --padding_size 4096 writes."""
+    head = struct.pack(">4sLLQQL" + "Q" * 11 + "LL", b"AVB0", 1, 0, 0, 0, 0, *([0] * 11), 3, 0)
+    head += b"avbtool 1.3.0".ljust(48, b"\0") + bytes(80)
+    return head.ljust(4096, b"\0")
+
+
+def factory_userdata(conf, device, version, rel, userdata, keys):
+    """The factory bundle for a phone installed through its userdata
+    partition behind U-Boot (the Pixel 6): vbmeta, both U-Boot images and
+    the userdata image the image build made."""
+    uboot = conf.get("DEVICE_UBOOT_IMAGES", "").split()
+    if len(uboot) != 2:
+        raise SystemExit("wild-release: DEVICE_UBOOT_IMAGES needs the slot a and slot b U-Boot images")
+
+    def fill(out):
+        with open(os.path.join(out, "vbmeta.img"), "wb") as f:
+            f.write(vbmeta_off())
+        for slot, src in zip("ab", uboot):
+            shutil.copyfile(os.path.join(REPO_ROOT, src), os.path.join(out, f"u-boot-{slot}.img"))
+        shutil.copyfile(userdata, os.path.join(out, "userdata.img"))
+        return ["vbmeta.img", "u-boot-a.img", "u-boot-b.img", "userdata.img"]
+    write_bundle(conf, device, version, rel, keys, fill, lambda names: USERDATA_STEPS)
+
+
+def write_bundle(conf, device, version, rel, keys, fill, steps_for):
+    base = f"wildos-{device}-{version}"
+    out = os.path.join(rel, base)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    names = fill(out)
+    steps = steps_for(names)
+    images = {}
+    for f in names:
+        h = hashlib.sha256()
+        with open(os.path.join(out, f), "rb") as src:
+            for chunk in iter(lambda: src.read(1 << 20), b""):
+                h.update(chunk)
+        images[f] = {"size": os.path.getsize(os.path.join(out, f)), "sha256": h.hexdigest()}
+    manifest = {"device": device, "product": conf["DEVICE_FASTBOOT_PRODUCT"], "version": version,
+                "images": images, "steps": steps}
+    path = os.path.join(out, "manifest.json")
+    with open(path, "w") as f:
+        json.dump(manifest, f, indent=1)
+    with open(path + ".sig", "wb") as f:
+        f.write(sign_file(path, keys))
+    flash_scripts(out, version, steps, conf)
+    if os.path.exists(out + ".zip"):
+        os.remove(out + ".zip")
+    shutil.make_archive(out, "zip", rel, base)
+    print(f"factory bundle: {out}.zip")
+
+
+def flash_scripts(out, version, steps, conf):
+    """flash-all.sh and flash-all.bat, written from the manifest's steps.
+    Both refuse anything but an unlocked phone whose bootloader gives the
+    device's fastboot product (sdm845 on the 6T, oriole on the Pixel 6)
+    before writing a byte."""
+    phone, product = conf["DEVICE_PHONE"], conf["DEVICE_FASTBOOT_PRODUCT"]
+    # Only the helper needs the running slot.
+    slot_sh = ('case $slot in a|b) ;; *) echo "Cannot read the active slot ($slot)"; exit 1 ;; esac\n'
+               if ["helper"] in steps else "")
+    slot_bat = ('if not "%SLOT%"=="a" if not "%SLOT%"=="b" (echo Cannot read the active slot & exit /b 1)\n'
+                if ["helper"] in steps else "")
+    sh_steps, bat_steps = [], []
+    for s in steps:
+        if s == ["helper"]:
+            # The helper restarts into fastboot when it is done; the next
+            # command waits for the phone to come back.
+            sh_steps.append('echo "Copying slot $slot firmware to the other slot (about a minute)"\n'
+                            '$FASTBOOT boot "helper-$slot.img"\nsleep 15\n'
+                            '$FASTBOOT getvar product >/dev/null 2>&1\n')
+            bat_steps.append("echo Copying slot %SLOT% firmware to the other slot (about a minute)\n"
+                             "%FASTBOOT% boot helper-%SLOT%.img || exit /b 1\n"
+                             # timeout refuses to run without a console;
+                             # ping waits the same 15 s.
+                             "ping -n 16 127.0.0.1 >nul\n"
+                             "%FASTBOOT% getvar product >nul 2>&1\n")
+        else:
+            sh_steps.append(f"$FASTBOOT {' '.join(s)}\n")
+            bat_steps.append(f"%FASTBOOT% {' '.join(s)} || exit /b 1\n")
+    sh = f"""#!/bin/sh
+# Installs Wild OS {version} on a {phone} in fastboot mode, with its
+# bootloader unlocked. Erases all data on the phone.
+set -e
+cd "$(dirname "$0")"
+FASTBOOT=${{FASTBOOT:-fastboot}}
+product=$($FASTBOOT getvar product 2>&1 | sed -n 's/^product: *//p')
+unlocked=$($FASTBOOT getvar unlocked 2>&1 | sed -n 's/^unlocked: *//p')
+slot=$($FASTBOOT getvar current-slot 2>&1 | sed -n 's/^current-slot: *//p')
+[ "$product" = {product} ] || {{ echo "Not a {phone} in fastboot mode (product: $product)"; exit 1; }}
+[ "$unlocked" = yes ] || {{ echo "The bootloader is locked: run 'fastboot flashing unlock' first"; exit 1; }}
+{slot_sh}if [ "$1" != "-y" ]; then
+    printf 'This erases everything on the phone. Type yes to go on: '
+    read -r answer
+    [ "$answer" = yes ] || exit 1
+fi
+""" + "".join(sh_steps) + "$FASTBOOT reboot\necho Done. Wild OS is starting: follow the steps on the phone.\n"
+    bat = f"""@echo off
+rem Installs Wild OS {version} on a {phone} in fastboot mode, with its
+rem bootloader unlocked. Erases all data on the phone.
+setlocal
+cd /d "%~dp0"
+if "%FASTBOOT%"=="" set FASTBOOT=fastboot
+for /f "tokens=2" %%a in ('%FASTBOOT% getvar product 2^>^&1 ^| findstr /b "product:"') do set PRODUCT=%%a
+for /f "tokens=2" %%a in ('%FASTBOOT% getvar unlocked 2^>^&1 ^| findstr /b "unlocked:"') do set UNLOCKED=%%a
+for /f "tokens=2" %%a in ('%FASTBOOT% getvar current-slot 2^>^&1 ^| findstr /b "current-slot:"') do set SLOT=%%a
+if not "%PRODUCT%"=="{product}" (echo Not a {phone} in fastboot mode & exit /b 1)
+if not "%UNLOCKED%"=="yes" (echo The bootloader is locked: run fastboot flashing unlock first & exit /b 1)
+{slot_bat}if not "%1"=="-y" (
+    set /p ANSWER=This erases everything on the phone. Type yes to go on: 
+)
+if not "%1"=="-y" if not "%ANSWER%"=="yes" exit /b 1
+""" + "".join(bat_steps) + "%FASTBOOT% reboot\necho Done. Wild OS is starting: follow the steps on the phone.\n"
+    with open(os.path.join(out, "flash-all.sh"), "w", newline="\n") as f:
+        f.write(sh)
+    os.chmod(os.path.join(out, "flash-all.sh"), 0o755)
+    with open(os.path.join(out, "flash-all.bat"), "w", newline="\r\n") as f:
+        f.write(bat)
+
+
+def disk(conf, name, art, system, boot):
+    """The virtual phone's whole disk: boot_a, boot_b, system_a, system_b
+    and userdata, as on the 6T, with the release in slot a, marked
+    successful, and slot b empty."""
+    img = os.path.join(art, f"{name}.img")
+    if os.path.exists(img):
+        os.remove(img)
+    with open(img, "wb") as f:
+        f.truncate(size_bytes(conf["DEVICE_IMAGE_SIZE"]))
+    bs, ss = conf["DEVICE_BOOT_SIZE"], conf["DEVICE_SYSTEM_SIZE"]
+    table = f"""label: gpt
+first-lba: 2048
+name="boot_a", size={bs}, type={TYPE_BOOT}, attrs="GUID:48,49,50,54"
+name="boot_b", size={bs}, type={TYPE_BOOT}, attrs="GUID:55"
+name="system_a", size={ss}, type={TYPE_SYSTEM}
+name="system_b", size={ss}, type={TYPE_SYSTEM}
+name="userdata", type={TYPE_USERDATA}
+"""
+    run(["sfdisk", "-q", img], input=table.encode())
+    parts = json.loads(run(["sfdisk", "--json", img], capture_output=True).stdout)["partitiontable"]
+    sector = parts.get("sectorsize", 512)
+    start = {p["name"]: p["start"] * sector for p in parts["partitions"]}
+    with open(img, "r+b") as out:
+        for part, src in (("boot_a", boot), ("system_a", system)):
+            out.seek(start[part])
+            with open(src, "rb") as f:
+                shutil.copyfileobj(f, out, 1 << 20)
+    print("disk image:", img)
+
+
+def userdata_disk(conf, name, art, system, boot, extra=None):
+    """A phone that keeps Wild OS's A/B layout inside its userdata partition
+    (the Pixel 6, devices/google-oriole/device.conf): a GPT of 4096-byte
+    sectors the size of userdata, wboot_a and wboot_b, system_a and
+    system_b, and wild-data for the rest, left empty (the initramfs encrypts
+    it on first start). The release goes in slot a. Written to the phone as
+    a sparse image: fastboot flash userdata NAME.userdata.simg."""
+    # The raw image is the full size of userdata (110 GiB), nearly all of it
+    # holes: it goes in the container's own /tmp, never in the artifact
+    # directory, which may be a Windows folder that does not keep holes.
+    scratch = tempfile.mkdtemp(prefix="wild-userdata-")
+    raw = os.path.join(scratch, "userdata.raw")
+    simg = os.path.join(art, f"{name}.userdata.simg")
+    if os.path.exists(simg):
+        os.remove(simg)
+    with open(raw, "wb") as f:
+        f.truncate(int(conf["DEVICE_USERDATA_BYTES"]))
+    bs, ss = conf["DEVICE_BOOT_SIZE"], conf["DEVICE_SYSTEM_SIZE"]
+    table = f"""label: gpt
+first-lba: 256
+name="wboot_a", size={bs}, type=linux
+name="wboot_b", size={bs}, type=linux
+name="system_a", size={ss}, type={TYPE_SYSTEM}
+name="system_b", size={ss}, type={TYPE_SYSTEM}
+name="wild-data", type=linux
+"""
+    run(["sfdisk", "-q", "--sector-size", "4096", raw], input=table.encode())
+    parts = json.loads(run(["sfdisk", "--sector-size", "4096", "--json", raw],
+                           capture_output=True).stdout)["partitiontable"]
+    start = {p["name"]: p["start"] * 4096 for p in parts["partitions"]}
+    # extra: more partitions to fill, {name: image}; bring-up puts a
+    # recovery boot in wboot_b (devices/google-oriole/bringup).
+    with open(raw, "r+b") as out:
+        for part, src in [("wboot_a", boot), ("system_a", system), *(extra or {}).items()]:
+            out.seek(start[part])
+            with open(src, "rb") as f:
+                shutil.copyfileobj(f, out, 1 << 20)
+    run(["img2simg", raw, simg])
+    shutil.rmtree(scratch)
+    print("userdata image:", simg)
+
+
+def sign_index(path, keys):
+    run(["openssl", "cms", "-sign", "-binary", "-noattr", "-outform", "DER",
+         "-in", path, "-signer", os.path.join(keys, "update-signing.pem"),
+         "-inkey", os.path.join(keys, "update-signing.key"),
+         "-out", path + ".p7s"])
+
+
+def publish(args):
+    with open(os.path.join(args.release, "release.json")) as f:
+        info = json.load(f)
+    repo = args.repo
+    os.makedirs(os.path.join(repo, "bundles"), exist_ok=True)
+    os.makedirs(os.path.join(repo, "meta"), exist_ok=True)
+    index_path = os.path.join(repo, "index.json")
+    if os.path.exists(index_path):
+        with open(index_path) as f:
+            index = json.load(f)
+        if index["compatible"] != info["compatible"]:
+            raise SystemExit("wild-release: this directory serves another device")
+    else:
+        index = {"format": 1, "compatible": info["compatible"], "releases": []}
+    if any(r["version"] == info["version"] for r in index["releases"]):
+        raise SystemExit(f"wild-release: {info['version']} is published already; releases never change")
+
+    bundle_dst = os.path.join(repo, "bundles", info["bundle"])
+    shutil.copyfile(os.path.join(args.release, info["bundle"]), bundle_dst)
+    blocks_name = f"{info['bundle']}.blocks"
+    shutil.copyfile(os.path.join(args.release, "blocks"), os.path.join(repo, "meta", blocks_name))
+    sha = hashlib.sha256()
+    with open(bundle_dst, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            sha.update(chunk)
+
+    # What a phone on each earlier release downloads: the 4 KiB blocks of
+    # the new images it does not have, plus RAUC's block index of the new
+    # images (32 bytes a block) and the bundle's signature and metadata.
+    with open(os.path.join(args.release, "blocks"), "rb") as f:
+        new = f.read()
+    new_set = [new[i:i + 16] for i in range(0, len(new), 16)]
+    download = {}
+    for r in index["releases"]:
+        try:
+            with open(os.path.join(repo, "meta", os.path.basename(r["bundle"]) + ".blocks"), "rb") as f:
+                old = f.read()
+        except FileNotFoundError:
+            continue
+        have = {old[i:i + 16] for i in range(0, len(old), 16)}
+        missing = sum(1 for h in new_set if h not in have)
+        download[r["version"]] = missing * BLOCK + len(new_set) * 32 + 64 * 1024
+
+    entry = {"version": info["version"], "bundle": "bundles/" + info["bundle"],
+             "size": os.path.getsize(bundle_dst), "sha256": sha.hexdigest(),
+             "notes": args.notes or [], "published": int(time.time()), "download": download}
+    index["releases"].append(entry)
+    index["issued"] = int(time.time())
+    tmp = index_path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(index, f, indent=1)
+        f.write("\n")
+    sign_index(tmp, args.keys)
+    os.replace(tmp + ".p7s", index_path + ".p7s")
+    os.replace(tmp, index_path)
+    print(json.dumps(entry, indent=1))
+
+
+class RangeHandler(http.server.SimpleHTTPRequestHandler):
+    """Static files with single byte ranges, as every real web host serves."""
+
+    stats_lock = threading.Lock()
+    log_file = None
+
+    def send_head(self):
+        path = self.translate_path(self.path)
+        if os.path.isdir(path) or not os.path.exists(path):
+            return super().send_head()
+        size = os.path.getsize(path)
+        rng = self.headers.get("Range")
+        f = open(path, "rb")
+        if rng:
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())
+            if not m:
+                f.close()
+                self.send_error(416)
+                return None
+            a, b = m.group(1), m.group(2)
+            if a == "":
+                start, end = max(0, size - int(b)), size - 1
+            else:
+                start, end = int(a), min(int(b) if b else size - 1, size - 1)
+            if start > end:
+                f.close()
+                self.send_error(416)
+                return None
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            length = end - start + 1
+            f.seek(start)
+        else:
+            self.send_response(200)
+            length = size
+        self.send_header("Content-Type", self.guess_type(path))
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        self.remaining = length
+        return f
+
+    def copyfile(self, source, outputfile):
+        left = getattr(self, "remaining", None)
+        sent = 0
+        while left is None or left > 0:
+            chunk = source.read(min(1 << 16, left) if left is not None else 1 << 16)
+            if not chunk:
+                break
+            outputfile.write(chunk)
+            sent += len(chunk)
+            if left is not None:
+                left -= len(chunk)
+        with self.stats_lock:
+            if self.log_file:
+                with open(self.log_file, "a") as log:
+                    log.write(json.dumps({"t": time.time(), "path": self.path,
+                                          "range": self.headers.get("Range"), "bytes": sent}) + "\n")
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def serve(args):
+    RangeHandler.log_file = args.log
+    handler = lambda *a, **kw: RangeHandler(*a, directory=args.repo, **kw)  # noqa: E731
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", args.port), handler)
+    print(f"serving {args.repo} on port {args.port}", flush=True)
+    srv.serve_forever()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    default_keys = os.path.join(REPO_ROOT, "build", "keys")
+    k = sub.add_parser("keygen")
+    k.add_argument("--kind", choices=["development", "release"], default="development")
+    k.add_argument("--dir", default=default_keys)
+    i = sub.add_parser("image")
+    i.add_argument("--device", required=True)
+    i.add_argument("--artifacts", required=True)
+    i.add_argument("--version", required=True)
+    i.add_argument("--keys", default=default_keys)
+    i.add_argument("--no-disk", action="store_true")
+    fc = sub.add_parser("factory")
+    fc.add_argument("--device", required=True)
+    fc.add_argument("--artifacts", required=True)
+    fc.add_argument("--version", required=True)
+    fc.add_argument("--keys", default=default_keys)
+    p = sub.add_parser("publish")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--release", required=True)
+    p.add_argument("--notes", action="append")
+    p.add_argument("--keys", default=default_keys)
+    s = sub.add_parser("serve")
+    s.add_argument("--repo", required=True)
+    s.add_argument("--port", type=int, default=8780)
+    s.add_argument("--log")
+    a = ap.parse_args()
+    {"keygen": keygen, "image": image, "factory": factory_cmd, "publish": publish, "serve": serve}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

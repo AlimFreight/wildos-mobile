@@ -1,0 +1,19 @@
+[Unit]
+Description=Wild OS contacts and calendars
+Documentation=file:///usr/share/doc/wild-pim/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.wildos.Pim
+ExecStart=/usr/libexec/wild-pim
+Restart=on-failure
+# A session service, not an app: wildos-perfd only freezes app.slice, and
+# reminders must fire while every app is frozen.
+Slice=session.slice
+Nice=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

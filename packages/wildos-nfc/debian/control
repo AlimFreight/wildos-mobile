@@ -1,0 +1,27 @@
+Source: wildos-nfc
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-base-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-nfc
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         neard (>= 0.20),
+         network-manager,
+         libglib2.0-bin,
+         wl-clipboard,
+         systemd,
+         wild-shell
+Recommends: wild-pim, wild-contacts
+Description: Wild OS NFC tags
+ Reads NFC tags held to the back of the unlocked phone through neard, as
+ Android's tag dispatch does: a link opens in the browser, a phone number
+ in Phone, a Wi-Fi network is joined, a contact is saved, text is copied,
+ each after a tap on the notification that says what the tag holds.
+ Polling runs only while the phone is unlocked with the screen on.

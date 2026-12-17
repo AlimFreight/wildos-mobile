@@ -1,0 +1,83 @@
+#!/bin/sh
+# Bluetooth and Ethernet tethering (Settings > Network and internet >
+# Hotspot and tethering), through NetworkManager as the Wi-Fi hotspot is,
+# so it runs as the phone's user.
+#
+#   wild-tether bt on|off     share the phone's internet with paired
+#                             devices that join its Bluetooth network
+#                             (NetworkManager's NAP, on a shared bridge)
+#   wild-tether eth on|off    share it with a computer on a USB Ethernet
+#                             adapter plugged into the phone
+#   wild-tether status        "bt eth" for those on now, "eth-ready" when
+#                             an adapter is plugged in
+#
+# USB tethering is wild-usb's (it needs the USB gadget, so root).
+set -eu
+
+BR=wildnap0
+BR_CONN="Bluetooth tethering network"
+BT_CONN="Bluetooth tethering"
+ETH_CONN="Ethernet tethering"
+
+die() { echo "$*" >&2; exit 2; }
+exists() { nmcli -t -f NAME connection show | grep -qxF "$1"; }
+active() { nmcli -t -f NAME connection show --active | grep -qxF "$1"; }
+
+# An Ethernet device that is not one of the phone's own USB gadget links.
+eth_dev() {
+    nmcli -t -f DEVICE,TYPE device | while IFS=: read -r dev type; do
+        [ "$type" = ethernet ] || continue
+        [ -e "/sys/class/net/$dev/device/driver" ] && readlink "/sys/class/net/$dev/device/driver" | grep -q gadget && continue
+        case "$dev" in usb*) [ -d "/sys/class/net/$dev/device/gadget" ] && continue ;; esac
+        echo "$dev"
+        break
+    done
+}
+
+what=${1:-} state=${2:-}
+case "$what" in
+    status)
+        out=""
+        active "$BT_CONN" && out="$out bt"
+        active "$ETH_CONN" && out="$out eth"
+        [ -n "$(eth_dev)" ] && out="$out eth-ready"
+        echo "${out# }"
+        exit 0 ;;
+    bt|eth) [ "$state" = on ] || [ "$state" = off ] || die "on or off" ;;
+    *) die "bt, eth or status" ;;
+esac
+
+if [ "$what" = bt ]; then
+    if [ "$state" = off ]; then
+        nmcli connection down "$BT_CONN" >/dev/null 2>&1 || true
+        nmcli connection down "$BR_CONN" >/dev/null 2>&1 || true
+        exit 0
+    fi
+    addr=$(bluetoothctl show 2>/dev/null | sed -n 's/^Controller \([0-9A-F:]*\).*/\1/p' | head -n1)
+    [ -n "$addr" ] || die "Bluetooth is off."
+    exists "$BR_CONN" || nmcli connection add type bridge con-name "$BR_CONN" ifname "$BR" \
+        bridge.stp no ipv4.method shared ipv6.method ignore connection.autoconnect no >/dev/null
+    if exists "$BT_CONN"; then
+        nmcli connection modify "$BT_CONN" bluetooth.bdaddr "$addr"
+    else
+        nmcli connection add type bluetooth con-name "$BT_CONN" ifname "$BR" \
+            bluetooth.type nap bluetooth.bdaddr "$addr" connection.autoconnect no >/dev/null
+    fi
+    nmcli connection up "$BR_CONN" >/dev/null
+    nmcli connection up "$BT_CONN" >/dev/null
+    exit 0
+fi
+
+if [ "$state" = off ]; then
+    nmcli connection down "$ETH_CONN" >/dev/null 2>&1 || true
+    exit 0
+fi
+dev=$(eth_dev)
+[ -n "$dev" ] || die "Plug a USB Ethernet adapter into the phone first."
+if exists "$ETH_CONN"; then
+    nmcli connection modify "$ETH_CONN" connection.interface-name "$dev"
+else
+    nmcli connection add type ethernet con-name "$ETH_CONN" ifname "$dev" \
+        ipv4.method shared ipv6.method ignore connection.autoconnect no >/dev/null
+fi
+nmcli connection up "$ETH_CONN" >/dev/null

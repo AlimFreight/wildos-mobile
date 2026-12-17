@@ -1,0 +1,48 @@
+# What it takes to build Wild Maps: the Qt 6.8 the phone has, plus what the
+# CoMaps core needs at build time. ICU, FreeType, HarfBuzz and zlib are
+# already on every phone (Qt links them), so only their headers come in here.
+# Qt Widgets, Svg, optipng, jq and uconv are for CoMaps' own symbol and
+# string generators, which run here and never ship; the X11 headers are for
+# GLFW, which CoMaps' configure step needs for a developer tool, and Qt
+# Positioning only for CoMaps' desktop app, which is built for its link
+# line; Wild Maps takes its position from the platform's broker instead. Same pinned base as tools/container.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      cmake \
+      curl \
+      g++ \
+      git \
+      icu-devtools \
+      jq \
+      libegl-dev \
+      libfreetype-dev \
+      libgles-dev \
+      libharfbuzz-dev \
+      libicu-dev \
+      libssl-dev \
+      libx11-dev \
+      libxcursor-dev \
+      libxi-dev \
+      libxinerama-dev \
+      libxrandr-dev \
+      make \
+      ninja-build \
+      openssl \
+      optipng \
+      python3 \
+      python3-venv \
+      qt6-base-dev \
+      qt6-declarative-dev \
+      qt6-multimedia-dev \
+      qt6-positioning-dev \
+      qt6-svg-dev \
+      zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

@@ -1,0 +1,51 @@
+#!/bin/sh
+# The contacts and calendar store from a shell, for tests and for people
+# who like a terminal.
+#
+#   wild-pim-ctl import FILE.vcf|FILE.ics   adds what the file holds
+#   wild-pim-ctl export-contacts            every contact as vCard
+#   wild-pim-ctl lookup NUMBER              the contact with that number
+#   wild-pim-ctl starred                    starred numbers (last nine digits)
+#   wild-pim-ctl next                       the next event this week
+#   wild-pim-ctl accounts                   the sync accounts and their state
+#   wild-pim-ctl add-account URL USER       asks for the password on stdin
+#   wild-pim-ctl sync [ACCOUNT]             syncs one account or all
+set -eu
+
+call() {
+    iface="$1"; method="$2"; shift 2
+    gdbus call --session --dest org.wildos.Pim --object-path /org/wildos/Pim \
+        --method "org.wildos.Pim.$iface.$method" "$@"
+}
+
+# gdbus wants a GVariant string literal.
+quote() {
+    python3 -c 'import sys, json; print(json.dumps(sys.stdin.read()))'
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    import)
+        [ $# -eq 1 ] || { echo "usage: wild-pim-ctl import FILE" >&2; exit 2; }
+        text="$(quote < "$1")"
+        case "$1" in
+            *.ics|*.ICS) call Calendar ImportICalendar "$text" "" ;;
+            *) call Contacts ImportVCard "$text" "" ;;
+        esac ;;
+    export-contacts)
+        call Contacts List "{}" | grep -o "'id': <'[^']*'>" | sed "s/'id': <'\(.*\)'>/'\1'/" | paste -sd, - |
+            { read -r ids || true; call Contacts ExportVCard "[${ids:-}]"; } ;;
+    lookup) call Contacts Lookup "$1" ;;
+    starred) call Contacts StarredNumbers ;;
+    next)
+        now=$(($(date +%s) * 1000))
+        call Calendar NextEvent "$now" "$((7 * 24 * 3600 * 1000))" ;;
+    accounts) call Accounts List ;;
+    add-account)
+        [ $# -eq 2 ] || { echo "usage: wild-pim-ctl add-account URL USER" >&2; exit 2; }
+        IFS= read -r password
+        call Accounts Add "$1" "$2" "$(printf %s "$password" | quote)" ;;
+    sync) call Accounts SyncNow "${1:-}" ;;
+    *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

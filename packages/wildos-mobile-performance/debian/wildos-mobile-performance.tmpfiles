@@ -1,0 +1,19 @@
+# Kernel tunables that have no sysctl.
+
+# Transparent huge pages only where a program asks (madvise). With "always",
+# every large anonymous allocation is backed by 2 MiB pages, which in the
+# shell's GPU and QML heaps doubled its resident memory (measured: 250 MiB
+# of its 341 MiB were huge pages). Android ships THP off for apps for the
+# same reason.
+w- /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+w- /sys/kernel/mm/transparent_hugepage/defrag - - - - defer+madvise
+
+# Multi-generational LRU (on in Debian's and Mobian's kernels): never evict
+# a working set younger than a second, so a phone under memory pressure
+# closes an app instead of thrashing (ChromeOS uses the same value).
+w- /sys/kernel/mm/lru_gen/enabled - - - - y
+w- /sys/kernel/mm/lru_gen/min_ttl_ms - - - - 1000
+
+# schedutil follows the scheduler's own load tracking, the governor Android
+# uses on every current phone.
+w- /sys/devices/system/cpu/cpufreq/policy*/scaling_governor - - - - schedutil

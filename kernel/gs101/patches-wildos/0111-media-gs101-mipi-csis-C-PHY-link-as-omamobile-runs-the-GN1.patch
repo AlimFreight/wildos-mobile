@@ -1,0 +1,447 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: gs101-mipi-csis: C-PHY link as omamobile runs the GN1
+
+The main camera (S5KGN1, C-PHY) counts frames but the WDMA never writes
+one. omamobile's gs201 driver captures the same sensor; the link
+settings it uses that we do not are now module parameters, all off by
+default so the module behaves as before until one is set:
+
+  cphy_interleave  CMN_CTRL INTERLEAVE_MODE (stock and omamobile: 3)
+  cphy_park_vc     channels 1-3 on VC 15 with no data type, size 0
+  cphy_lrte        LRTE_CONFIG value (stock: 0x7fff)
+  qurgent          DMA common QURGENT_EN (stock and omamobile: 3)
+  int_dvfs_khz     ACPM INT vote while streaming (omamobile: 400000)
+  mif_dvfs_khz     ACPM MIF vote while streaming (omamobile: its top)
+  wdma_err_irq     unmask last-data, last-address, flush and drop
+  dma_debug        DMA common debug counters, printed at stop
+
+The GN1 sends phase-detect lines on VC 1, and with INTERLEAVE_MODE at
+its reset value the link hands every packet to channel 0, which then
+reports lost frame starts and ends and a height mismatch. With the
+link sorting by VC those lines match no channel and raise
+ERR_WRONG_CFG every frame, so the clean-frame wait ignores that bit
+when cphy_interleave is set.
+
+Every stop also prints the link's interrupt sources with their real
+names (INT_SRC0 holds the errors, INT_SRC1 the frame events), the per
+channel frame, lost-sync and size-mismatch sources, the frame counters
+of channels 0-3, the last packet header, and a count of each WDMA
+interrupt bit seen.
+---
+--- a/drivers/media/platform/samsung/gs101-mipi-csis.c
++++ b/drivers/media/platform/samsung/gs101-mipi-csis.c
+@@ -29,6 +29,8 @@
+ #include <linux/string.h>
+ #include <linux/phy/phy.h>
+ 
++#include <dt-bindings/clock/google,gs101-acpm.h>
++
+ #include <media/media-device.h>
+ #include <media/media-entity.h>
+ #include <media/v4l2-async.h>
+@@ -273,6 +275,71 @@
+ module_param_named(pingpong, gs101_csis_pingpong, bool, 0644);
+ MODULE_PARM_DESC(pingpong, "WDMA ping-pong between two address slots (default 1; 0 = single slot)");
+ 
++/*
++ * C-PHY link set-up as omamobile's gs201 driver does it for the same GN1
++ * (CAMERA-PLAN.md CAM-M, 4.3 RE2, 4.4), all read at stream start and all
++ * off by default so the module behaves as before until one is set.
++ *
++ * The GN1 sends a second stream, its phase-detect lines, on VC 1. With
++ * CMN_CTRL INTERLEAVE_MODE at its reset value 0 the link hands every
++ * packet to channel 0 whatever its VC or data type (that is also why the
++ * IMX355's embedded line lands as line 0 here), so channel 0 sees two
++ * frame starts a frame and more lines than its height: ERR_LOST_FS,
++ * ERR_LOST_FE and VRESOL_MISMATCH in INT_SRC1. Stock and omamobile run
++ * INTERLEAVE_MODE 3 (VC and data type) with channels 1-3 parked on VC 15,
++ * because on gs201 a channel left on VC 1 cut channel 0 to 8 bits.
++ */
++static int gs101_csis_cphy_interleave = -1;
++module_param_named(cphy_interleave, gs101_csis_cphy_interleave, int, 0644);
++MODULE_PARM_DESC(cphy_interleave, "C-PHY link CMN_CTRL INTERLEAVE_MODE 0-3 (-1: leave at reset, 0)");
++
++static bool gs101_csis_cphy_park_vc;
++module_param_named(cphy_park_vc, gs101_csis_cphy_park_vc, bool, 0644);
++MODULE_PARM_DESC(cphy_park_vc, "C-PHY link: channels 1-3 on VC 15, data type 0x3f, size 0 (default 0)");
++
++/* Stock writes 0x7fff; the register resets to 0x7fff7fff. 0 leaves it. */
++static unsigned int gs101_csis_cphy_lrte;
++module_param_named(cphy_lrte, gs101_csis_cphy_lrte, uint, 0644);
++MODULE_PARM_DESC(cphy_lrte, "C-PHY link LRTE_CONFIG (0x600) value (0: leave at reset)");
++
++/* Stock and omamobile write 3 to the DMA common QURGENT enable (0xa0). */
++static int gs101_csis_qurgent = -1;
++module_param_named(qurgent, gs101_csis_qurgent, int, 0644);
++MODULE_PARM_DESC(qurgent, "DMA common QURGENT_EN value at start (-1: leave)");
++
++/*
++ * omamobile's WDMA lost lines a few into each frame until INT and MIF were
++ * held up while it wrote (INT 400 MHz, MIF at its top). Both are ACPM DVFS
++ * clocks of the provider our cam-dvfs clock comes from, so no DT change is
++ * needed. 0 leaves a domain alone; the old rate comes back at stop.
++ */
++static unsigned int gs101_csis_int_dvfs_khz;
++module_param_named(int_dvfs_khz, gs101_csis_int_dvfs_khz, uint, 0644);
++MODULE_PARM_DESC(int_dvfs_khz, "ACPM INT DVFS vote in kHz while streaming (0: leave)");
++static unsigned int gs101_csis_mif_dvfs_khz;
++module_param_named(mif_dvfs_khz, gs101_csis_mif_dvfs_khz, uint, 0644);
++MODULE_PARM_DESC(mif_dvfs_khz, "ACPM MIF DVFS vote in kHz while streaming (0: leave)");
++
++/*
++ * LASTDATA, LASTADDR, FSTART_IN_FLUSH and FRAME_DROP are masked by
++ * default, so a channel that overruns its buffer (gs201's GN1 failure)
++ * would not show. 1 unmasks them; each bit is counted and printed at stop.
++ */
++static bool gs101_csis_wdma_err_irq;
++module_param_named(wdma_err_irq, gs101_csis_wdma_err_irq, bool, 0644);
++MODULE_PARM_DESC(wdma_err_irq, "Unmask the WDMA's last-data/last-address/flush/drop interrupts (default 0)");
++
++/* DMA common DEBUG_EN: per-context line and data counters, read at stop. */
++static bool gs101_csis_dma_debug;
++module_param_named(dma_debug, gs101_csis_dma_debug, bool, 0644);
++MODULE_PARM_DESC(dma_debug, "Enable the DMA common debug counters and print them at stop (default 0)");
++
++#define GS101_CSIS_DMA_DBG_VCNT(ctx, ch)	(0x144 + (ctx) * 0x20 + (ch) * 4)
++#define GS101_CSIS_DMA_DBG_HDCNT(ctx, ch)	(0x154 + (ctx) * 0x20 + (ch) * 4)
++#define GS101_CSIS_LINK_LAST_PKT		0x6a0	/* gs201: last packet header */
++#define GS101_CSIS_VC_PARKED			15
++#define GS101_CSIS_DT_UNUSED			0x3f
++
+ struct gs101_csis {
+ 	struct device		*dev;
+ 	void __iomem		*link;		/* csis-link0 */
+@@ -368,6 +435,16 @@
+ 
+ 	/* Sensor link frequency (DDR clock) from the DT endpoint, for the PHY. */
+ 	s64				link_freq;
++
++	/* ACPM INT and MIF votes (int_dvfs_khz, mif_dvfs_khz) and the rates before. */
++	struct clk			*int_dvfs;
++	struct clk			*mif_dvfs;
++	unsigned long			int_dvfs_old;
++	unsigned long			mif_dvfs_old;
++
++	/* WDMA interrupt sources seen this stream, per bit. */
++	u32				wdma_irqs;
++	u32				wdma_bits[32];
+ };
+ 
+ static inline struct gs101_csis *sd_to_csis(struct v4l2_subdev *sd)
+@@ -566,6 +643,11 @@
+ 	 */
+ 	is_hw_set_field(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_DMA_CLK_CTRL],
+ 			&csi_cmn_dma_fields[CSIS_CMN_DMA_F_CLKGATE_OFF], 1);
++	if (gs101_csis_qurgent >= 0)
++		is_hw_set_reg(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_QURGENT_EN],
++			      gs101_csis_qurgent);
++	if (gs101_csis_dma_debug)
++		is_hw_set_reg(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_DEBUG_EN], 1);
+ 
+ 	/*
+ 	 * EBUF (elastic buffer, 0x1A4C0000) sits between the links and the
+@@ -673,6 +755,32 @@
+ 	val = is_hw_set_field_value(val, &csi_fields[CSIS_F_VRESOL], h);
+ 	is_hw_set_reg(link, &csi_regs[resol], val);
+ 
++	/* See cphy_interleave: written before CSI_EN, never on a running link. */
++	if (csis->cphy && gs101_csis_cphy_interleave >= 0)
++		is_hw_set_field(link, &csi_regs[CSIS_R_CSIS_CMN_CTRL],
++				&csi_fields[CSIS_F_INTERLEAVE_MODE],
++				gs101_csis_cphy_interleave & 3);
++	if (csis->cphy && gs101_csis_cphy_park_vc) {
++		unsigned int ch;
++
++		/* The register enum runs CONFIG, RESOL, SYNC per channel. */
++		for (ch = 1; ch < 4; ch++) {
++			const struct is_reg *r = &csi_regs[CSIS_R_ISP_CONFIG_CH0 + ch * 3];
++
++			val = is_hw_get_reg(link, r);
++			val = is_hw_set_field_value(val, &csi_fields[CSIS_F_VIRTUAL_CHANNEL],
++						    GS101_CSIS_VC_PARKED);
++			val = is_hw_set_field_value(val, &csi_fields[CSIS_F_DATAFORMAT],
++						    GS101_CSIS_DT_UNUSED);
++			val = is_hw_set_field_value(val, &csi_fields[CSIS_F_PIXEL_MODE],
++						    gs101_csis_pixel_mode);
++			is_hw_set_reg(link, r, val);
++			is_hw_set_reg(link, &csi_regs[CSIS_R_ISP_RESOL_CH0 + ch * 3], 0);
++		}
++	}
++	if (csis->cphy && gs101_csis_cphy_lrte)
++		is_hw_set_reg(link, &csi_regs[CSIS_R_LRTE_CONFIG], gs101_csis_cphy_lrte);
++
+ 	/*
+ 	 * WDMA input routing lives in SYSREG_CSIS (stock HAL), not in the DMA
+ 	 * context bank: slot -> link, ctx -> slot, then the (link, ctx) enable
+@@ -802,8 +910,14 @@
+ #endif
+ 
+ 	/* Enable DMA frame interrupts. */
++	csis->wdma_irqs = 0;
++	memset(csis->wdma_bits, 0, sizeof(csis->wdma_bits));
++	is_hw_set_reg(ctl, &csi_dmax_regs[CSIS_DMAX_R_INT_SRC], ~0U);
+ 	is_hw_set_reg(ctl, &csi_dmax_regs[CSIS_DMAX_R_INT_ENABLE],
+-		      CSIS_DMA_IRQ_MASK);
++		      CSIS_DMA_IRQ_MASK | (gs101_csis_wdma_err_irq ?
++		      BIT(CSIS_INT_DMA_LASTDATA_ERROR) | BIT(CSIS_INT_DMA_LASTADDR_ERROR) |
++		      GENMASK(CSIS_INT_DMA_FSTART_IN_FLUSH + 3, CSIS_INT_DMA_FSTART_IN_FLUSH) |
++		      GENMASK(CSIS_INT_DMA_FRAME_DROP + 3, CSIS_INT_DMA_FRAME_DROP) : 0));
+ 
+ 	/* Latch shadow registers, turn the PHY clock lane + CSI core on. */
+ 	is_hw_set_field(link, &csi_regs[CSIS_R_CSIS_UPD_SDW],
+@@ -812,6 +926,174 @@
+ 			&csi_fields[CSIS_F_ENABLE_CLK], 1);
+ 	is_hw_set_field(link, &csi_regs[CSIS_R_CSIS_CMN_CTRL],
+ 			&csi_fields[CSIS_F_CSI_EN], 1);
++
++	dev_info(csis->dev,
++		 "link %u on: CMN_CTRL 0x%08x ISP_CONFIG 0x%08x 0x%08x 0x%08x 0x%08x RESOL 0x%08x 0x%08x LRTE 0x%08x DBG 0x%08x PHY_CMN 0x%08x; WDMA ctx %u FMT 0x%08x RESOL 0x%08x STRIDE 0x%08x INT_EN 0x%08x QURGENT 0x%08x\n",
++		 csis->link_idx,
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_CSIS_CMN_CTRL]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_CONFIG_CH0]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_CONFIG_CH1]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_CONFIG_CH2]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_CONFIG_CH3]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_RESOL_CH0]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ISP_RESOL_CH1]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_LRTE_CONFIG]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_DBG_OPTION_SUITE]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_PHY_CMN_CTRL]),
++		 csis->dma_ch,
++		 is_hw_get_reg(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_FMT]),
++		 is_hw_get_reg(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_RESOL]),
++		 is_hw_get_reg(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_STRIDE]),
++		 is_hw_get_reg(ctl, &csi_dmax_regs[CSIS_DMAX_R_INT_ENABLE]),
++		 is_hw_get_reg(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_QURGENT_EN]));
++}
++
++/* Names of the set bits of a link interrupt source, for the stop dump. */
++static void gs101_csis_bit_names(char *buf, size_t len, u32 val,
++				 const char *const *names, unsigned int n)
++{
++	size_t pos = 0;
++	unsigned int b;
++
++	buf[0] = '\0';
++	for (b = 0; b < 32 && pos < len; b++) {
++		if (!(val & BIT(b)))
++			continue;
++		if (b < n && names[b])
++			pos += scnprintf(buf + pos, len - pos, " %s", names[b]);
++		else
++			pos += scnprintf(buf + pos, len - pos, " b%u", b);
++	}
++}
++
++static const char *const gs101_csis_int0_names[] = {
++	"ERR_ID", "ERR_CRC", "ERR_ECC", "ERR_WRONG_CFG", "ERR_OVER", "ERR_CRC_PH",
++	"MAL_CRC", NULL, NULL, NULL, NULL, NULL,
++	"INVALIDCODE0", "INVALIDCODE1", "INVALIDCODE2", "INVALIDCODE3",
++	"SOT_HS0", "SOT_HS1", "SOT_HS2", "SOT_HS3",
++	"SOTSYNC0", "SOTSYNC1", "SOTSYNC2", "SOTSYNC3",
++};
++
++static const char *const gs101_csis_int1_names[] = {
++	"LINE_END", "FRAMEEND", "FRAMESTART", "ERR_LOST_FE", "ERR_LOST_FS",
++	"HRESOL_MISMATCH", "VRESOL_MISMATCH",
++};
++
++/*
++ * What the link and the WDMA saw this stream, with the interrupt sources
++ * named the right way round: INT_SRC0 (0x14) holds the errors and
++ * INT_SRC1 (0x1c) the frame events. Both accumulate from the WDMA enable
++ * (gs101_csis_wait_clean_frame clears them last) to here.
++ */
++static void gs101_csis_stop_report(struct gs101_csis *csis)
++{
++	void __iomem *link = csis->link;
++	char n0[192], n1[128], wb[256];
++	size_t pos = 0;
++	u32 s0, s1;
++	unsigned int b;
++
++	s0 = is_hw_get_reg(link, &csi_regs[CSIS_R_CSIS_INT_SRC0]);
++	s1 = is_hw_get_reg(link, &csi_regs[CSIS_R_CSIS_INT_SRC1]);
++	gs101_csis_bit_names(n0, sizeof(n0), s0, gs101_csis_int0_names,
++			     ARRAY_SIZE(gs101_csis_int0_names));
++	gs101_csis_bit_names(n1, sizeof(n1), s1, gs101_csis_int1_names,
++			     ARRAY_SIZE(gs101_csis_int1_names));
++	dev_info(csis->dev, "stop: link INT_SRC0 0x%08x:%s | INT_SRC1 0x%08x:%s\n",
++		 s0, s0 ? n0 : " none", s1, s1 ? n1 : " none");
++	dev_info(csis->dev,
++		 "stop: link per channel FS 0x%02x FE 0x%02x LOST_FS 0x%02x LOST_FE 0x%02x VRESOL 0x%02x HRESOL 0x%02x; FRM_CNT %u/%u/%u/%u; last packet 0x%08x\n",
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FS_INT_SRC]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FE_INT_SRC]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ERR_LOST_FS]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ERR_LOST_FE]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ERR_VRESOL]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_ERR_HRESOL]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FRM_CNT_CH0]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FRM_CNT_CH1]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FRM_CNT_CH2]),
++		 is_hw_get_reg(link, &csi_regs[CSIS_R_FRM_CNT_CH3]),
++		 readl(link + GS101_CSIS_LINK_LAST_PKT));
++
++	wb[0] = '\0';
++	for (b = 0; b < 32 && pos < sizeof(wb); b++)
++		if (csis->wdma_bits[b])
++			pos += scnprintf(wb + pos, sizeof(wb) - pos, " b%u x%u",
++					 b, csis->wdma_bits[b]);
++	dev_info(csis->dev, "stop: WDMA ctx %u interrupts %u, bits:%s\n",
++		 csis->dma_ch, csis->wdma_irqs, pos ? wb : " none");
++	if (gs101_csis_dma_debug)
++		dev_info(csis->dev,
++			 "stop: DMA debug ctx %u VCNT %u/%u/%u/%u HDCNT 0x%08x/0x%08x/0x%08x/0x%08x\n",
++			 csis->dma_ch,
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_VCNT(csis->dma_ch, 0)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_VCNT(csis->dma_ch, 1)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_VCNT(csis->dma_ch, 2)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_VCNT(csis->dma_ch, 3)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_HDCNT(csis->dma_ch, 0)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_HDCNT(csis->dma_ch, 1)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_HDCNT(csis->dma_ch, 2)),
++			 readl(csis->dma + GS101_CSIS_DMA_DBG_HDCNT(csis->dma_ch, 3)));
++}
++
++/*
++ * One of the ACPM DVFS clocks, from the provider the DT's cam-dvfs clock
++ * names, so the INT and MIF votes need no DT change.
++ */
++static struct clk *gs101_csis_acpm_clk(struct gs101_csis *csis, u32 id)
++{
++	struct device_node *np = csis->dev->of_node;
++	struct of_phandle_args args;
++	struct clk *clk;
++	int idx;
++
++	idx = of_property_match_string(np, "clock-names", "cam-dvfs");
++	if (idx < 0)
++		return NULL;
++	if (of_parse_phandle_with_args(np, "clocks", "#clock-cells", idx, &args))
++		return NULL;
++	if (args.args_count != 1) {
++		of_node_put(args.np);
++		return NULL;
++	}
++	args.args[0] = id;
++	clk = of_clk_get_from_provider(&args);
++	of_node_put(args.np);
++	return IS_ERR(clk) ? NULL : clk;
++}
++
++static void gs101_csis_dvfs_vote(struct gs101_csis *csis, struct clk **clk,
++				 u32 id, unsigned int khz, unsigned long *old,
++				 const char *name)
++{
++	int ret;
++
++	if (!khz)
++		return;
++	if (!*clk)
++		*clk = gs101_csis_acpm_clk(csis, id);
++	if (!*clk) {
++		dev_warn(csis->dev, "%s dvfs: no ACPM clock\n", name);
++		return;
++	}
++	*old = clk_get_rate(*clk);
++	ret = clk_set_rate(*clk, (unsigned long)khz * 1000);
++	dev_info(csis->dev, "%s dvfs: %lu Hz -> set %u kHz ret=%d now %lu Hz\n",
++		 name, *old, khz, ret, clk_get_rate(*clk));
++	if (ret)
++		*old = 0;
++}
++
++static void gs101_csis_dvfs_restore(struct gs101_csis *csis)
++{
++	if (csis->int_dvfs && csis->int_dvfs_old) {
++		clk_set_rate(csis->int_dvfs, csis->int_dvfs_old);
++		csis->int_dvfs_old = 0;
++	}
++	if (csis->mif_dvfs && csis->mif_dvfs_old) {
++		clk_set_rate(csis->mif_dvfs, csis->mif_dvfs_old);
++		csis->mif_dvfs_old = 0;
++	}
+ }
+ 
+ static void gs101_csis_hw_stop(struct gs101_csis *csis)
+@@ -853,6 +1135,7 @@
+ 		 is_hw_get_reg(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_CTRL]),
+ 		 is_hw_get_reg(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_ADDR1]),
+ 		 readl(ctx + GS101_CSIS_DMA_MUX_OFFSET));
++	gs101_csis_stop_report(csis);
+ 
+ 	is_hw_set_field(link, &csi_regs[CSIS_R_CSIS_CMN_CTRL],
+ 			&csi_fields[CSIS_F_CSI_EN], 0);
+@@ -888,6 +1171,9 @@
+ 	if (!src)
+ 		return IRQ_NONE;
+ 	is_hw_set_reg(ctl, &csi_dmax_regs[CSIS_DMAX_R_INT_SRC], src);	/* clear */
++	csis->wdma_irqs++;
++	for (err = src; err; err &= err - 1)
++		csis->wdma_bits[__ffs(err)]++;
+ 
+ 	/*
+ 	 * Channel-0 write errors: the frame that just completed (if any) is
+@@ -1324,8 +1610,17 @@
+ 	u32 lost = (1U << csi_fields[CSIS_F_ERR_LOST_FS].bit_start) |
+ 		   (1U << csi_fields[CSIS_F_ERR_LOST_FE].bit_start);
+ 	unsigned int i, frames = 0;
++	u32 errs = 0x00ffffff;
+ 	u32 s0, s1;
+ 
++	/*
++	 * With the link sorting by VC, the GN1's VC 1 lines match no channel
++	 * and raise ERR_WRONG_CFG on every frame by design; counting them as
++	 * dirty would always end in the timeout and a mid-frame WDMA enable.
++	 */
++	if (csis->cphy && gs101_csis_cphy_interleave > 0)
++		errs &= ~(1U << csi_fields[CSIS_F_ERR_WRONG_CFG].bit_start);
++
+ 	writel(~0U, link + r0->sfr_offset);		/* clear everything */
+ 	writel(~0U, link + r1->sfr_offset);
+ 	for (i = 0; i < 600; i++) {			/* <= 600 ms */
+@@ -1333,7 +1628,7 @@
+ 		if (s1 & fe) {
+ 			s0 = readl(link + r0->sfr_offset);
+ 			frames++;
+-			if (!(s0 & 0x00ffffff) && !(s1 & lost) && (s1 & fs)) {
++			if (!(s0 & errs) && !(s1 & lost) && (s1 & fs)) {
+ 				writel(~0U, link + r0->sfr_offset);
+ 				writel(~0U, link + r1->sfr_offset);
+ 				dev_info(csis->dev, "clean frame after %u frame(s)\n", frames);
+@@ -1374,6 +1669,10 @@
+ 			 khz, ret, clk_get_rate(csis->cam_dvfs));
+ 		ret = 0;
+ 	}
++	gs101_csis_dvfs_vote(csis, &csis->int_dvfs, GS101_CLK_ACPM_DVFS_INT,
++			     gs101_csis_int_dvfs_khz, &csis->int_dvfs_old, "int");
++	gs101_csis_dvfs_vote(csis, &csis->mif_dvfs, GS101_CLK_ACPM_DVFS_MIF,
++			     gs101_csis_mif_dvfs_khz, &csis->mif_dvfs_old, "mif");
+ 
+ 	/*
+ 	 * TEST (d'): power-cycle pd_csis AND pd_pdp like stock does at every
+@@ -1647,6 +1946,7 @@
+ 		phy_exit(csis->phys[0]);
+ 	}
+ err_stop_pipe:
++	gs101_csis_dvfs_restore(csis);
+ 	video_device_pipeline_stop(&csis->vdev);
+ err_return:
+ 	gs101_csis_return_buffers(csis, VB2_BUF_STATE_QUEUED);
+@@ -1670,6 +1970,7 @@
+ 		phy_power_off(csis->phys[0]);
+ 		phy_exit(csis->phys[0]);
+ 	}
++	gs101_csis_dvfs_restore(csis);
+ 	video_device_pipeline_stop(&csis->vdev);
+ 	gs101_csis_return_buffers(csis, VB2_BUF_STATE_ERROR);
+ 	csis->cur_buf = NULL;
+@@ -2410,6 +2711,8 @@
+ 	if (csis->scratch)
+ 		dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
+ 				  csis->scratch_addr);
++	clk_put(csis->int_dvfs);
++	clk_put(csis->mif_dvfs);
+ 	of_reserved_mem_device_release(&pdev->dev);
+ }
+ 

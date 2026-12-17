@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+B = _build
+
+%:
+	dh $@ --sourcedirectory=src --builddirectory=$(B)
+
+# The source is fetched fresh for every build (upstream.conf), so the
+# patches are applied here; the stamp keeps a second configure from applying
+# them twice.
+override_dh_auto_configure:
+	[ -e src/.wildos-patched ] || { \
+		sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+			patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+		done && touch src/.wildos-patched; }
+	dh_auto_configure
+
+# Upstream's tests need the mock server that patches/0001 leaves out.
+override_dh_auto_test:

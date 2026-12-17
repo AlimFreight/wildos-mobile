@@ -1,0 +1,23 @@
+#!/bin/sh
+# Puts the chip-sealed disk key's pieces into the initramfs: km-seal, the
+# keyscript and the Trusty modules it talks to KeyMint through. The script
+# that ends early boot is in initramfs-tools' scripts/local-bottom, so it is
+# in the run order. wild-unlock's own hook brings the PIN pad, which stays
+# as the fallback.
+set -e
+
+PREREQ="wild-unlock"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+for mod in trusty_core trusty_ipc trusty_virtio; do
+    manual_add_modules "$mod" || true
+done
+
+copy_exec /usr/libexec/wild-keyseal/km-seal /usr/libexec/wild-keyseal/km-seal
+copy_exec /usr/share/wild-keyseal/keyscript /usr/share/wild-keyseal/keyscript
+# od and base64 are busybox's, which initramfs-tools already brings.

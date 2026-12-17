@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Send to computer
+Comment=Send files to the paired Wild OS PC
+Exec=/usr/libexec/wild-link/wild-link-agent --send %F
+Icon=computer
+Terminal=false
+NoDisplay=true
+OnlyShowIn=Wild;

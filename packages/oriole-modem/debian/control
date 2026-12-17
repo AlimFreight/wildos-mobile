@@ -1,0 +1,17 @@
+Source: oriole-modem
+Section: misc
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: oriole-modem
+Architecture: arm64
+Depends: ${shlibs:Depends}, ${misc:Depends}, kmod, modemmanager (>= 1.25.95~), python3
+Description: Pixel 6 modem bring-up (wild-cbd, rfsd)
+ Boots the Pixel 6's Samsung 5123 modem with wild-cbd and serves its remote
+ file system (rfsd, from pixel6-mainline-nura). The firmware and NV data
+ are the phone's own, from its modem, efs and modem_userdata partitions,
+ mounted read-only. The modem is started by hand while it is brought up
+ (systemctl start oriole-modem-cp).

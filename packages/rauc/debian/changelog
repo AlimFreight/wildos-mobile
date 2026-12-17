@@ -1,0 +1,177 @@
+rauc (1.13-3+deb13u1+wildos1) trixie; urgency=medium
+
+  * Accept a dm-verity status with more fields after the V. Kernel 7.2
+    reports "V -" and every verity bundle failed to mount, so no update
+    could be installed on the OnePlus 6T.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 14:30:00 +0000
+
+rauc (1.13-3+deb13u1) trixie; urgency=medium
+
+  * Non-maintainer upload.
+  * CVE-2026-34155: Improper Signing of Plain Bundles Exceeding 2 GiB
+
+ -- Adrian Bunk <bunk@debian.org>  Sun, 28 Jun 2026 21:27:01 +0300
+
+rauc (1.13-3) unstable; urgency=medium
+
+  * Add patches from upstream to prevent an incompatibility introduced in
+    OpenSSL 3.5 in the test suite. Thanks to Jan Lübbe for quickly producing a
+    fix. (Closes: #1102969)
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 16 Apr 2025 08:14:43 +0200
+
+rauc (1.13-2) unstable; urgency=medium
+
+  * Add fakeroot to Build-Depends (Closes: #1101253) and Suggests
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Tue, 25 Mar 2025 10:09:57 +0100
+
+rauc (1.13-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Update standards version to 4.7.2 (no further changes needed)
+  * Drop build dependency on dbus-x11. Thanks to Simon McVittie and Jan Lübbe
+    for their changes that made this possible (Closes: #1079612)
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Mon, 03 Feb 2025 10:30:08 +0100
+
+rauc (1.12-1) unstable; urgency=medium
+
+  *  New upstream release.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 30 Oct 2024 16:06:49 +0100
+
+rauc (1.11.3-2) unstable; urgency=medium
+
+  * Add libubootenv-tool to Suggests for fw_printenv and fw_setenv.
+    Thanks to Heiko Thiery for this hint.
+  * Disable faketime tests if faketime is available but broken (Closes:
+    #1068054)
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Fri, 05 Apr 2024 10:05:47 +0200
+
+rauc (1.11.3-1) unstable; urgency=medium
+
+  * New upstream release
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Mon, 18 Mar 2024 18:19:28 +0100
+
+rauc (1.11-1) unstable; urgency=medium
+
+  * Switch to use meson over autoconf as upstream will probably drop autoconf
+    for the next release.
+  * Drop explicit -Wl,--as-needed which is enabled by default since bullseye.
+  * New upstream release
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Fri, 22 Dec 2023 21:11:28 +0100
+
+rauc (1.10.1-2) unstable; urgency=medium
+
+  * Fix FTBFS when systemd.pc changes systemdsystemunitdir. (Closes: #1052704)
+    Bug report and patch by Helmut Grohne which was applied nearly unchanged.
+    Thanks!
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Tue, 03 Oct 2023 14:19:45 +0200
+
+rauc (1.10.1-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Bump debhelper dependency to 13.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Mon, 07 Aug 2023 21:04:10 +0200
+
+rauc (1.9-1) experimental; urgency=medium
+
+  * New upstream release.
+  * Enable streaming support.
+  * Update standards version to 4.6.2.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 05 Apr 2023 00:09:12 +0200
+
+rauc (1.8-2) unstable; urgency=high
+
+  * Add a patch making a floating point check more lax. It failed on i386 due
+    to excess precision of floating point on that architecture.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 26 Oct 2022 10:02:06 +0200
+
+rauc (1.8-1) unstable; urgency=medium
+
+  * New upstream release.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 05 Oct 2022 10:59:21 +0200
+
+rauc (1.7-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Update standards version to 4.6.1.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Wed, 07 Sep 2022 15:36:38 +0200
+
+rauc (1.6-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Update standards version to 4.6.0.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Fri, 11 Feb 2022 14:53:29 +0100
+
+rauc (1.5.1-1) unstable; urgency=medium
+
+  * New upstream release.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Tue, 02 Feb 2021 12:34:39 +0100
+
+rauc (1.5-1) unstable; urgency=medium
+
+  * New upstream release, fixing CVE-2020-25860
+  * Update standards version to 4.5.1.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Thu, 17 Dec 2020 12:43:25 +0100
+
+rauc (1.4-1) unstable; urgency=medium
+
+  * New upstream release.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Mon, 14 Sep 2020 08:54:16 +0200
+
+rauc (1.3-1) unstable; urgency=medium
+
+  * Adopt package - Big thanks to Arnaud for his work on rauc.
+  * New upstream release.
+  * Update standards version to 4.5.0.
+
+ -- Uwe Kleine-König <ukleinek@debian.org>  Tue, 30 Jun 2020 16:13:15 +0200
+
+rauc (1.2-1) unstable; urgency=medium
+
+  * New upstream release.
+  * Drop patches applied upstream, update remaining patches.
+  * Add upstream patch to fix typos.
+  * Add build dependency on libdbus-dev.
+  * Update extend-diff-ignore in d/source/options.
+  * Update standards version to 4.4.0.
+  * Update upstream copyright years.
+  * Add "Rules-Requires-Root: no" to d/control.
+
+ -- Arnaud Rebillout <arnaud.rebillout@collabora.com>  Mon, 18 Nov 2019 17:32:05 +0700
+
+rauc (1.1-2) unstable; urgency=medium
+
+  [ Uwe Kleine-König ]
+  * Cherry pick fix from upstream that removes a wrong test that made rauc
+    FTBFS. (commit: 35c98ab18f)
+  * Cherry pick fix from upstream that makes rauc work on big endian.
+    (commit: bc25067177)
+  * Another test fix by Enrico Jörns from
+    https://github.com/rauc/rauc/pull/476.
+  * The three above changes fix rauc's testsuite and so make rauc build again.
+    (Closes: #939975)
+
+ -- Arnaud Rebillout <arnaud.rebillout@collabora.com>  Wed, 11 Sep 2019 07:45:32 +0700
+
+rauc (1.1-1) unstable; urgency=medium
+
+  * Initial release (Closes: #916210)
+
+ -- Arnaud Rebillout <arnaud.rebillout@collabora.com>  Fri, 14 Jun 2019 09:06:06 +0700

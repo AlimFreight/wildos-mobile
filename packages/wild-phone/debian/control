@@ -1,0 +1,32 @@
+Source: wild-phone
+Section: comm
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools,
+               libpipewire-0.3-dev,
+               qt6-positioning-dev,
+               pkgconf
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-phone
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         qml6-module-qtquick,
+         qml6-module-qtpositioning,
+         libqt6positioning6-plugins,
+         pipewire-bin,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qt6-wayland
+Recommends: modemmanager, callaudiod, feedbackd
+Description: Wild OS Phone
+ The Wild OS dialer and call screen. Calls go through ModemManager; call
+ audio is routed by callaudiod and the ringtone played by feedbackd. With no
+ modem it says so.

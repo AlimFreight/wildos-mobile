@@ -1,0 +1,57 @@
+Source: libssc
+Section: libs
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+XSBC-Original-Maintainer: Guido Günther <agx@sigxcpu.org>
+Build-Depends:
+ debhelper-compat (= 13),
+ libglib2.0-dev,
+ libmbim-glib-dev,
+ libprotobuf-c-dev,
+ libqmi-glib-dev,
+ meson,
+ pkgconf,
+ protobuf-c-compiler,
+ protobuf-compiler,
+Standards-Version: 4.7.0
+Homepage: https://codeberg.org/DylanVanAssche/libssc
+Rules-Requires-Root: no
+
+Package: libssc2
+Architecture: linux-any
+Multi-Arch: same
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Description: Qualcomm sensor core library - shared library
+ libssc is a library to expose the sensors managed by the Qualcomm Sensor Core
+ found in many Qualcomm System-on-Chips (SoCs) from 2018 and onwards.
+ .
+ This package contains the shared library.
+
+Package: libssc-dev
+Section: libdevel
+Architecture: linux-any
+Multi-Arch: same
+Depends:
+ libglib2.0-dev,
+ libprotobuf-c-dev,
+ libqmi-glib-dev,
+ libssc2 (= ${binary:Version}),
+ ${misc:Depends},
+Description: Qualcomm sensor core library - development headers
+ libssc is a library to expose the sensors managed by the Qualcomm Sensor Core
+ found in many Qualcomm System-on-Chips (SoCs) from 2018 and onwards.
+ .
+ This package contains the development headers.
+
+Package: libssc-bin
+Architecture: linux-any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Description: Qualcomm sensor core library - binaries
+ libssc is a library to expose the sensors managed by the Qualcomm Sensor Core
+ found in many Qualcomm System-on-Chips (SoCs) from 2018 and onwards.
+ .
+ This package contains ssccli, which reads the sensors from the command line.

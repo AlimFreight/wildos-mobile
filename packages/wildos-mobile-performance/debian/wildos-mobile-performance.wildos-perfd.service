@@ -1,0 +1,37 @@
+[Unit]
+Description=Wild OS app lifecycle and resource policy
+After=systemd-logind.service
+Wants=systemd-logind.service
+
+[Service]
+Type=notify
+ExecStart=/usr/libexec/wildos/wildos-perfd
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+# The low memory killer must outlive whatever it is closing.
+OOMScoreAdjust=-1000
+StateDirectory=wildos-perfd
+StateDirectoryMode=0700
+LimitMEMLOCK=infinity
+CapabilityBoundingSet=CAP_SYS_NICE CAP_KILL CAP_SYS_RESOURCE CAP_DAC_OVERRIDE CAP_IPC_LOCK CAP_CHOWN CAP_FOWNER CAP_SYS_PTRACE
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectSystem=full
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service @resources mlock
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

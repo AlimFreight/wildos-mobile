@@ -1,0 +1,22 @@
+# From postmarketOS pmaports temp/libcamera at 688bea9d, as pixel6-mainline-nura
+# pins it (hashes match its APKBUILD).
+0001-software_isp-debayer_egl-Re-add-log-for-failing-DMAB.patch
+0002-libcamera-camera_sensor-Add-Sony-IMX355-sensor-prope.patch
+0003-libcamera-software_isp-debayer_egl-Use-untransposed-.patch
+0004-debayer-Further-demote-Unsupported-input-format-log.patch
+0005-ipa-simple-Derive-AGC-minimum-gain-step-from-sensor-.patch
+0006-libcamera-Add-quad-Bayer-CFA-layout-support.patch
+# From pixel6-mainline-nura temp/libcamera: the gs101 CSIS receiver, GPU
+# import of its 16-bit Bayer buffers, and the IMX386 ultra-wide.
+0007-pipeline-simple-Add-Google-gs101-MIPI-CSIS.patch
+0008-egl-Import-16-bit-Bayer-as-GR88.patch
+0009-libcamera-camera_sensor-Add-Sony-IMX386-helper.patch
+# Wild OS: the sensor held to 30 fps so the software ISP and its AGC work.
+0010-pipeline-simple-Hold-the-sensor-to-30-fps.patch
+# Wild OS: exposure compensation (ExposureValue) for the software ISP's AGC.
+0011-ipa-simple-agc-Add-exposure-compensation.patch
+# Wild OS: a longer frame instead of full gain in low light.
+0012-ipa-simple-Lengthen-the-frame-for-long-exposures-in-low-light.patch
+0013-ipa-simple-Keep-the-frame-within-the-application-s-limit.patch
+# Wild OS: the OnePlus 6T's three sensors (helpers and static properties).
+0014-libcamera-camera_sensor-Add-the-OnePlus-6T-sensors.patch

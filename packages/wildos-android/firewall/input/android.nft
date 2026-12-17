@@ -1,0 +1,4 @@
+# The Android container asks the phone for its address and for names:
+# Waydroid's dnsmasq on the waydroid0 bridge.
+iifname "waydroid0" udp dport { 53, 67 } accept
+iifname "waydroid0" tcp dport 53 accept

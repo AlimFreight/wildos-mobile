@@ -1,0 +1,6 @@
+wild-cbd
+Copyright (C) 2026 Wild OS
+
+wild-cbd speaks the SIT CP boot download protocol as implemented in
+cpboot_v3 (hardware/samsung_slsi-linaro/exynos), Copyright (C) 2020
+Samsung Electronics, licensed under the Apache License, Version 2.0.

@@ -1,0 +1,988 @@
+From: Wild OS
+Subject: [PATCH] Input: synaptics-rmi4: follow the panel, and tap to wake
+
+The OnePlus 6T's S3706 scanned at full rate whatever the panel did. A
+sensor with a "panel" link in the device tree now follows the panel
+(drm_panel_follower). With the panel off and tap_to_wake on (sysfs on
+the rmi4 device, the default) the F12 report flags in Ctrl20 select the
+firmware's wakeup gesture mode (Synaptics' F12_WAKEUP_GESTURE_MODE, bit
+1 of byte 2 as OnePlus and DSX write it), F01 may doze, and a double tap
+(Data4 type 0x03) or single tap (0x10) reports KEY_WAKEUP and no touch.
+wildos,oneplus-single-tap adds OxygenOS's fajita single tap registers
+(page 4, 0x22 to 0x25, then its force update write). With tap_to_wake
+off F01 puts the sensor to sleep. A controller reset re-arms the gesture
+mode and single tap, as OnePlus does. In system suspend with the panel
+off the sensor keeps its supplies and its state, and in gesture mode the
+interrupt wakes the phone.
+
+The 6T's device tree gets the panel link, wakeup-source and single tap.
+The probe logs the descriptor addresses of Data4 and Ctrl20 next to
+OnePlus's hardcoded ones (0x000a, control base + 6), and the single tap
+and force update addresses, to compare on the phone.
+
+---
+ .../boot/dts/qcom/sdm845-oneplus-fajita.dts   |  13 +
+ drivers/input/rmi4/rmi_driver.c               | 438 +++++++++++++++++-
+ drivers/input/rmi4/rmi_driver.h               |  10 +
+ drivers/input/rmi4/rmi_f01.c                  |  42 ++
+ drivers/input/rmi4/rmi_f12.c                  | 178 ++++++-
+ drivers/input/rmi4/rmi_i2c.c                  |  27 +-
+ include/linux/rmi.h                           |   4 +
+ 7 files changed, 697 insertions(+), 15 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+index 04290e53b..4891d967b 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+@@ -88,6 +88,19 @@ tfa9894_codec: tfa9894@34 {
+ 
+ };
+ 
++&i2c12 {
++	synaptics-rmi4-i2c@20 {
++		/*
++		 * Tap to wake: the touch controller follows the panel and
++		 * waits for a tap while it is off, which wakes the phone.
++		 * Single tap needs OnePlus's fajita registers on top.
++		 */
++		panel = <&display_panel>;
++		wakeup-source;
++		wildos,oneplus-single-tap;
++	};
++};
++
+ &bq27441_fg {
+ 	monitored-battery = <&battery>;
+ };
+diff --git a/drivers/input/rmi4/rmi_driver.c b/drivers/input/rmi4/rmi_driver.c
+index 751c0bbcf..54f5915e3 100644
+--- a/drivers/input/rmi4/rmi_driver.c
++++ b/drivers/input/rmi4/rmi_driver.c
+@@ -23,6 +23,7 @@
+ #include <linux/rmi.h>
+ #include <linux/export.h>
+ #include <linux/unaligned.h>
++#include <drm/drm_panel.h>
+ #include "rmi_bus.h"
+ #include "rmi_driver.h"
+ 
+@@ -431,6 +432,413 @@ static int rmi_driver_clear_irq_bits(struct rmi_device *rmi_dev,
+ 	return error;
+ }
+ 
++/*
++ * Tap to wake. A sensor with a "panel" link in the device tree follows the
++ * panel: with the panel off it waits for a tap in the firmware's wakeup
++ * gesture mode (tap_to_wake on, the default) or sleeps (off), and either
++ * way it keeps its supplies through system suspend, so a tap can wake the
++ * phone and the sensor never resets into full scanning with the panel off.
++ */
++#if IS_ENABLED(CONFIG_DRM_PANEL) && IS_REACHABLE(CONFIG_DRM)
++enum rmi_panel_state {
++	RMI_PANEL_ON,
++	RMI_PANEL_OFF_GESTURE,
++	RMI_PANEL_OFF_SLEEP,
++};
++
++struct rmi_tap_wake {
++	struct rmi_device *rmi_dev;
++	struct drm_panel_follower follower;
++	/*
++	 * Taken with the interrupt disabled, except by the reset handler,
++	 * which runs in the interrupt thread: never wait for that thread
++	 * while holding it.
++	 */
++	struct mutex lock;
++	enum rmi_panel_state state;
++	bool panel_off;
++	bool enabled;
++	bool oneplus_single_tap;
++	bool suspended;
++	bool irq_wake;
++	bool removing;
++};
++
++/*
++ * OxygenOS's tp_single_tap_en, "just for fajita": the S3706 firmware
++ * reports a single tap only with these registers on page 4 (F51) set.
++ * OnePlus follows them with a word write of 0x0004, its "force update", at
++ * the low byte of F54's command address while page 4 is still selected;
++ * that is copied as it is, page included.
++ */
++#define RMI_ONEPLUS_SINGLE_TAP_ADDR	0x0422
++#define RMI_ONEPLUS_FORCE_UPDATE_PAGE	0x0400
++
++static void rmi_oneplus_single_tap(struct rmi_device *rmi_dev, bool on)
++{
++	static const u8 regs[] = { 0x01, 0x1e, 0x1e, 0x32 };
++	static const u8 force_update[] = { 0x04, 0x00 };
++	struct rmi_function *f54 = rmi_find_function(rmi_dev, 0x54);
++	int error = 0;
++	int i;
++
++	if (!on) {
++		error = rmi_write(rmi_dev, RMI_ONEPLUS_SINGLE_TAP_ADDR, 0x00);
++		goto out;
++	}
++
++	for (i = 0; i < ARRAY_SIZE(regs) && !error; i++)
++		error = rmi_write(rmi_dev, RMI_ONEPLUS_SINGLE_TAP_ADDR + i,
++				  regs[i]);
++	if (!error && f54)
++		error = rmi_write_block(rmi_dev, RMI_ONEPLUS_FORCE_UPDATE_PAGE |
++					(f54->fd.command_base_addr & 0xff),
++					force_update, sizeof(force_update));
++out:
++	if (error)
++		dev_warn(&rmi_dev->dev, "OnePlus single tap %s failed: %d\n",
++			 on ? "on" : "off", error);
++}
++
++static int rmi_tap_wake_gesture(struct rmi_tap_wake *tw, bool on)
++{
++	struct rmi_device *rmi_dev = tw->rmi_dev;
++	struct rmi_function *f12 = rmi_find_function(rmi_dev, 0x12);
++	int error;
++
++	if (!f12 || !f12->dev.driver)
++		return -ENODEV;
++
++	error = rmi_f12_set_wakeup_gesture(f12, on);
++	if (error) {
++		if (on)
++			dev_warn(&rmi_dev->dev,
++				 "no wakeup gesture (%d), sleeping instead\n",
++				 error);
++		return error;
++	}
++
++	if (tw->oneplus_single_tap)
++		rmi_oneplus_single_tap(rmi_dev, on);
++
++	return 0;
++}
++
++/* Called with tw->lock held and the interrupt disabled */
++static void rmi_tap_wake_set_state(struct rmi_tap_wake *tw)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&tw->rmi_dev->dev);
++	enum rmi_panel_state target;
++
++	if (!READ_ONCE(tw->panel_off))
++		target = RMI_PANEL_ON;
++	else if (READ_ONCE(tw->enabled))
++		target = RMI_PANEL_OFF_GESTURE;
++	else
++		target = RMI_PANEL_OFF_SLEEP;
++
++	if (target == tw->state)
++		return;
++
++	if (tw->state == RMI_PANEL_OFF_GESTURE)
++		rmi_tap_wake_gesture(tw, false);
++	if (target == RMI_PANEL_OFF_GESTURE && rmi_tap_wake_gesture(tw, true))
++		target = RMI_PANEL_OFF_SLEEP;
++
++	rmi_f01_set_panel_off(data->f01_container, target != RMI_PANEL_ON,
++			      target == RMI_PANEL_OFF_SLEEP);
++	tw->state = target;
++}
++
++static void rmi_tap_wake_apply(struct rmi_tap_wake *tw)
++{
++	struct rmi_device *rmi_dev = tw->rmi_dev;
++	bool irq_on;
++
++	rmi_disable_irq(rmi_dev, false);
++
++	mutex_lock(&tw->lock);
++	/*
++	 * In system suspend the sensor stays as it is; resume applies the
++	 * panel's state. With the panel on, suspend already disabled the
++	 * interrupt, and with it off the interrupt must stay on for a tap.
++	 */
++	if (!tw->suspended && !tw->removing)
++		rmi_tap_wake_set_state(tw);
++	irq_on = !tw->suspended || tw->state != RMI_PANEL_ON;
++	mutex_unlock(&tw->lock);
++
++	/* Not under tw->lock: a reset found here runs the reset handler. */
++	if (irq_on)
++		rmi_enable_irq(rmi_dev, false);
++}
++
++static void rmi_tap_wake_reset(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	struct rmi_tap_wake *tw = data->tap_wake;
++
++	/*
++	 * F01 and F12 configuration already restored the doze and the
++	 * gesture mode; OnePlus sets single tap again after a reset too.
++	 */
++	if (!tw)
++		return;
++
++	mutex_lock(&tw->lock);
++	if (tw->state == RMI_PANEL_OFF_GESTURE && tw->oneplus_single_tap)
++		rmi_oneplus_single_tap(rmi_dev, true);
++	mutex_unlock(&tw->lock);
++}
++
++static bool rmi_tap_wake_suspend(struct rmi_device *rmi_dev, bool enable_wake)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	struct rmi_tap_wake *tw = data->tap_wake;
++	int irq = rmi_get_platform_data(rmi_dev)->irq;
++	bool panel_off;
++
++	if (!tw)
++		return false;
++
++	mutex_lock(&tw->lock);
++	tw->suspended = true;
++	if (tw->state == RMI_PANEL_OFF_GESTURE && enable_wake &&
++	    !enable_irq_wake(irq))
++		tw->irq_wake = true;
++	panel_off = tw->state != RMI_PANEL_ON;
++	mutex_unlock(&tw->lock);
++
++	return panel_off;
++}
++
++static bool rmi_tap_wake_resume(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	struct rmi_tap_wake *tw = data->tap_wake;
++	int irq = rmi_get_platform_data(rmi_dev)->irq;
++	bool panel_off;
++
++	if (!tw)
++		return false;
++
++	mutex_lock(&tw->lock);
++	tw->suspended = false;
++	if (tw->irq_wake)
++		disable_irq_wake(irq);
++	tw->irq_wake = false;
++	panel_off = tw->state != RMI_PANEL_ON;
++	mutex_unlock(&tw->lock);
++
++	return panel_off;
++}
++
++static void rmi_tap_wake_resumed(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++
++	if (data->tap_wake)
++		rmi_tap_wake_apply(data->tap_wake);
++}
++
++/*
++ * For the transport's system suspend: the sensor sleeps or waits for a tap
++ * with the panel off and needs its supplies kept on.
++ */
++bool rmi_driver_panel_off(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	bool panel_off;
++
++	if (!data || !data->tap_wake)
++		return false;
++
++	mutex_lock(&data->tap_wake->lock);
++	panel_off = data->tap_wake->state != RMI_PANEL_ON;
++	mutex_unlock(&data->tap_wake->lock);
++
++	return panel_off;
++}
++EXPORT_SYMBOL_GPL(rmi_driver_panel_off);
++
++static ssize_t tap_to_wake_show(struct device *dev,
++				struct device_attribute *attr, char *buf)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", READ_ONCE(data->tap_wake->enabled));
++}
++
++static ssize_t tap_to_wake_store(struct device *dev,
++				 struct device_attribute *attr,
++				 const char *buf, size_t count)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(dev);
++	bool on;
++	int error;
++
++	error = kstrtobool(buf, &on);
++	if (error)
++		return error;
++
++	WRITE_ONCE(data->tap_wake->enabled, on);
++	/* Turned on or off with the panel already off: switch now. */
++	rmi_tap_wake_apply(data->tap_wake);
++
++	return count;
++}
++static DEVICE_ATTR_RW(tap_to_wake);
++
++static int rmi_panel_prepared(struct drm_panel_follower *follower)
++{
++	struct rmi_tap_wake *tw = container_of(follower, struct rmi_tap_wake,
++					       follower);
++
++	WRITE_ONCE(tw->panel_off, false);
++	rmi_tap_wake_apply(tw);
++
++	return 0;
++}
++
++static int rmi_panel_unpreparing(struct drm_panel_follower *follower)
++{
++	struct rmi_tap_wake *tw = container_of(follower, struct rmi_tap_wake,
++					       follower);
++
++	WRITE_ONCE(tw->panel_off, true);
++	rmi_tap_wake_apply(tw);
++
++	return 0;
++}
++
++static const struct drm_panel_follower_funcs rmi_panel_follower_funcs = {
++	.panel_prepared = rmi_panel_prepared,
++	.panel_unpreparing = rmi_panel_unpreparing,
++};
++
++/*
++ * Before the functions probe, so F12 declares KEY_WAKEUP. The panel must
++ * be there already: a sensor that follows a panel which never appears
++ * would otherwise never sleep.
++ */
++static int rmi_tap_wake_probe(struct rmi_device *rmi_dev,
++			      struct rmi_driver_data *data)
++{
++	struct device *dev = rmi_dev->xport->dev;
++	struct rmi_tap_wake *tw;
++	struct device_node *np;
++	struct drm_panel *panel;
++
++	if (!drm_is_panel_follower(dev))
++		return 0;
++
++	np = of_parse_phandle(dev->of_node, "panel", 0);
++	panel = of_drm_find_panel(np);
++	of_node_put(np);
++	if (IS_ERR(panel))
++		return dev_err_probe(&rmi_dev->dev, PTR_ERR(panel),
++				     "no panel to follow\n");
++
++	tw = devm_kzalloc(&rmi_dev->dev, sizeof(*tw), GFP_KERNEL);
++	if (!tw)
++		return -ENOMEM;
++
++	tw->rmi_dev = rmi_dev;
++	tw->follower.funcs = &rmi_panel_follower_funcs;
++	mutex_init(&tw->lock);
++	tw->enabled = true;
++	tw->oneplus_single_tap =
++		device_property_read_bool(dev, "wildos,oneplus-single-tap");
++	data->tap_wake = tw;
++
++	return 0;
++}
++
++static void rmi_tap_wake_start(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	struct rmi_tap_wake *tw = data->tap_wake;
++	struct rmi_function *f51, *f54;
++	int error;
++
++	if (!tw)
++		return;
++
++	if (tw->oneplus_single_tap) {
++		f51 = rmi_find_function(rmi_dev, 0x51);
++		f54 = rmi_find_function(rmi_dev, 0x54);
++		dev_info(&rmi_dev->dev,
++			 "OnePlus single tap at %#06x (F51 control %#06x), force update at %#06x (F54 command %#06x)\n",
++			 RMI_ONEPLUS_SINGLE_TAP_ADDR,
++			 f51 ? f51->fd.control_base_addr : 0,
++			 f54 ? RMI_ONEPLUS_FORCE_UPDATE_PAGE |
++			       (f54->fd.command_base_addr & 0xff) : 0,
++			 f54 ? f54->fd.command_base_addr : 0);
++	}
++
++	error = device_create_file(&rmi_dev->dev, &dev_attr_tap_to_wake);
++	if (error)
++		dev_warn(&rmi_dev->dev, "no tap_to_wake file: %d\n", error);
++
++	error = drm_panel_add_follower(rmi_dev->xport->dev, &tw->follower);
++	if (error) {
++		dev_warn(&rmi_dev->dev, "cannot follow the panel: %d\n", error);
++		tw->follower.panel = NULL;
++		return;
++	}
++
++	/* Bound with the panel already off: no callback comes for that. */
++	if (!tw->follower.panel->prepared) {
++		WRITE_ONCE(tw->panel_off, true);
++		rmi_tap_wake_apply(tw);
++	}
++}
++
++static void rmi_tap_wake_remove(struct rmi_device *rmi_dev)
++{
++	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
++	struct rmi_tap_wake *tw = data->tap_wake;
++
++	if (!tw)
++		return;
++
++	device_remove_file(&rmi_dev->dev, &dev_attr_tap_to_wake);
++	mutex_lock(&tw->lock);
++	tw->removing = true;
++	mutex_unlock(&tw->lock);
++	if (tw->follower.panel)
++		drm_panel_remove_follower(&tw->follower);
++}
++#else
++static int rmi_tap_wake_probe(struct rmi_device *rmi_dev,
++			      struct rmi_driver_data *data)
++{
++	return 0;
++}
++
++static void rmi_tap_wake_start(struct rmi_device *rmi_dev) {}
++static void rmi_tap_wake_remove(struct rmi_device *rmi_dev) {}
++static void rmi_tap_wake_reset(struct rmi_device *rmi_dev) {}
++
++static bool rmi_tap_wake_suspend(struct rmi_device *rmi_dev, bool enable_wake)
++{
++	return false;
++}
++
++static bool rmi_tap_wake_resume(struct rmi_device *rmi_dev)
++{
++	return false;
++}
++
++static void rmi_tap_wake_resumed(struct rmi_device *rmi_dev) {}
++
++bool rmi_driver_panel_off(struct rmi_device *rmi_dev)
++{
++	return false;
++}
++EXPORT_SYMBOL_GPL(rmi_driver_panel_off);
++#endif
++
+ static int rmi_driver_reset_handler(struct rmi_device *rmi_dev)
+ {
+ 	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
+@@ -463,6 +871,8 @@ static int rmi_driver_reset_handler(struct rmi_device *rmi_dev)
+ 	if (error < 0)
+ 		return error;
+ 
++	rmi_tap_wake_reset(rmi_dev);
++
+ 	return 0;
+ }
+ 
+@@ -1051,6 +1461,10 @@ int rmi_driver_suspend(struct rmi_device *rmi_dev, bool enable_wake)
+ 	if (!dev_get_drvdata(&rmi_dev->dev))
+ 		return 0;
+ 
++	/* The panel is off: the sensor already sleeps or waits for a tap. */
++	if (rmi_tap_wake_suspend(rmi_dev, enable_wake))
++		return 0;
++
+ 	retval = rmi_suspend_functions(rmi_dev);
+ 	if (retval)
+ 		dev_warn(&rmi_dev->dev, "Failed to suspend functions: %d\n",
+@@ -1063,18 +1477,23 @@ EXPORT_SYMBOL_GPL(rmi_driver_suspend);
+ 
+ int rmi_driver_resume(struct rmi_device *rmi_dev, bool clear_wake)
+ {
+-	int retval;
++	int retval = 0;
+ 
+ 	/* Skip if not fully bound to RMI driver */
+ 	if (!dev_get_drvdata(&rmi_dev->dev))
+ 		return 0;
+ 
+-	rmi_enable_irq(rmi_dev, clear_wake);
++	if (!rmi_tap_wake_resume(rmi_dev)) {
++		rmi_enable_irq(rmi_dev, clear_wake);
+ 
+-	retval = rmi_resume_functions(rmi_dev);
+-	if (retval)
+-		dev_warn(&rmi_dev->dev, "Failed to suspend functions: %d\n",
+-			retval);
++		retval = rmi_resume_functions(rmi_dev);
++		if (retval)
++			dev_warn(&rmi_dev->dev,
++				 "Failed to suspend functions: %d\n", retval);
++	}
++
++	/* The panel may have gone on or off while suspended. */
++	rmi_tap_wake_resumed(rmi_dev);
+ 
+ 	return retval;
+ }
+@@ -1085,6 +1504,7 @@ static int rmi_driver_remove(struct device *dev)
+ 	struct rmi_device *rmi_dev = to_rmi_device(dev);
+ 	struct rmi_driver_data *data = dev_get_drvdata(&rmi_dev->dev);
+ 
++	rmi_tap_wake_remove(rmi_dev);
+ 	rmi_disable_irq(rmi_dev, false);
+ 
+ 	rmi_f34_remove_sysfs(rmi_dev);
+@@ -1276,6 +1696,10 @@ static int rmi_driver_probe(struct device *dev)
+ 	data->rmi_dev = rmi_dev;
+ 	dev_set_drvdata(&rmi_dev->dev, data);
+ 
++	retval = rmi_tap_wake_probe(rmi_dev, data);
++	if (retval)
++		return retval;
++
+ 	/*
+ 	 * Right before a warm boot, the sensor might be in some unusual state,
+ 	 * such as F54 diagnostics, or F34 bootloader mode after a firmware
+@@ -1375,6 +1799,8 @@ static int rmi_driver_probe(struct device *dev)
+ 			goto err_disable_irq;
+ 	}
+ 
++	rmi_tap_wake_start(rmi_dev);
++
+ 	return 0;
+ 
+ err_disable_irq:
+diff --git a/drivers/input/rmi4/rmi_driver.h b/drivers/input/rmi4/rmi_driver.h
+index f69337510..6571f8c2b 100644
+--- a/drivers/input/rmi4/rmi_driver.h
++++ b/drivers/input/rmi4/rmi_driver.h
+@@ -110,6 +110,16 @@ int rmi_initial_reset(struct rmi_device *rmi_dev, void *ctx,
+ 		      const struct pdt_entry *pdt);
+ 
+ const char *rmi_f01_get_product_ID(struct rmi_function *fn);
++int rmi_f01_set_panel_off(struct rmi_function *fn, bool off, bool sensor_sleep);
++
++#ifdef CONFIG_RMI4_F12
++int rmi_f12_set_wakeup_gesture(struct rmi_function *fn, bool on);
++#else
++static inline int rmi_f12_set_wakeup_gesture(struct rmi_function *fn, bool on)
++{
++	return -ENODEV;
++}
++#endif
+ 
+ #ifdef CONFIG_RMI4_F03
+ int rmi_f03_overwrite_button(struct rmi_function *fn, unsigned int button,
+diff --git a/drivers/input/rmi4/rmi_f01.c b/drivers/input/rmi4/rmi_f01.c
+index 2278e9b6a..38d37c99e 100644
+--- a/drivers/input/rmi4/rmi_f01.c
++++ b/drivers/input/rmi4/rmi_f01.c
+@@ -131,6 +131,9 @@ struct f01_data {
+ 	bool suspended;
+ 	bool old_nosleep;
+ 
++	bool panel_off;
++	bool panel_on_nosleep;
++
+ 	unsigned int num_of_irq_regs;
+ };
+ 
+@@ -693,6 +696,45 @@ static int rmi_f01_resume(struct rmi_function *fn)
+ 	return 0;
+ }
+ 
++/*
++ * Power for the panel's state, written to device_control so that the
++ * configuration after a controller reset keeps it. With the panel off the
++ * controller may doze between scans, as OnePlus runs it all the time (the
++ * device tree's nosleep is kept for the screen on), and with sensor_sleep
++ * it stops scanning altogether.
++ */
++int rmi_f01_set_panel_off(struct rmi_function *fn, bool off, bool sensor_sleep)
++{
++	struct f01_data *f01 = dev_get_drvdata(&fn->dev);
++	bool nosleep;
++	u8 ctrl0;
++	int error;
++
++	if (!f01)
++		return -ENODEV;
++
++	ctrl0 = f01->device_control.ctrl0;
++	nosleep = ctrl0 & RMI_F01_CTRL0_NOSLEEP_BIT;
++	ctrl0 &= ~(RMI_F01_CTRL0_NOSLEEP_BIT | RMI_F01_CTRL0_SLEEP_MODE_MASK);
++	if (!off && (f01->panel_off ? f01->panel_on_nosleep : nosleep))
++		ctrl0 |= RMI_F01_CTRL0_NOSLEEP_BIT;
++	ctrl0 |= off && sensor_sleep ? RMI_SLEEP_MODE_SENSOR_SLEEP :
++				      RMI_SLEEP_MODE_NORMAL;
++
++	error = rmi_write(fn->rmi_dev, fn->fd.control_base_addr, ctrl0);
++	if (error) {
++		dev_err(&fn->dev, "Failed to write device control: %d\n", error);
++		return error;
++	}
++
++	if (off && !f01->panel_off)
++		f01->panel_on_nosleep = nosleep;
++	f01->panel_off = off;
++	f01->device_control.ctrl0 = ctrl0;
++
++	return 0;
++}
++
+ static irqreturn_t rmi_f01_attention(int irq, void *ctx)
+ {
+ 	struct rmi_function *fn = ctx;
+diff --git a/drivers/input/rmi4/rmi_f12.c b/drivers/input/rmi4/rmi_f12.c
+index ace97468b..9461e94a3 100644
+--- a/drivers/input/rmi4/rmi_f12.c
++++ b/drivers/input/rmi4/rmi_f12.c
+@@ -4,6 +4,7 @@
+  */
+ #include <linux/input.h>
+ #include <linux/input/mt.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/rmi.h>
+ #include <linux/sizes.h>
+ #include <linux/unaligned.h>
+@@ -28,10 +29,22 @@ enum rmi_f12_object_type {
+ #define F12_DATA1_BYTES_PER_OBJ			8
+ #define RMI_F12_QUERY_RESOLUTION		29
+ 
++/*
++ * Report flags in Ctrl20: the low bits select the reporting mode, and 0x02
++ * is Synaptics' F12_WAKEUP_GESTURE_MODE, in which the firmware scans in low
++ * power and raises the interrupt only for a gesture.
++ */
++#define RMI_F12_CTRL20_WAKEUP_GESTURE		BIT(1)
++
++/* Gesture types in Data4 byte 0, as OnePlus's S3706 firmware reports them */
++#define RMI_F12_GESTURE_DOUBLE_TAP		0x03
++#define RMI_F12_GESTURE_SINGLE_TAP		0x10
++
+ struct f12_data {
+ 	struct rmi_2d_sensor sensor;
+ 	struct rmi_2d_sensor_platform_data sensor_pdata;
+ 	bool has_dribble;
++	bool wakeup_gesture;
+ 
+ 	u16 data_addr;
+ 
+@@ -43,6 +56,10 @@ struct f12_data {
+ 	const struct rmi_register_desc_item *data1;
+ 	u16 data1_offset;
+ 
++	/* F12 Data4 holds the type of a wakeup gesture */
++	const struct rmi_register_desc_item *data4;
++	u16 data4_offset;
++
+ 	/* F12 Data5 describes finger ACM */
+ 	const struct rmi_register_desc_item *data5;
+ 	u16 data5_offset;
+@@ -280,6 +297,44 @@ static void rmi_f12_set_hardcoded_desc(struct rmi_function *fn, struct f12_data
+ 	sensor->attn_size += reg_desc->reg_size;
+ }
+ 
++/*
++ * The shell turns the screen on to the lock screen for KEY_WAKEUP. OnePlus
++ * offers double tap, and on the 6T a single tap too; either wakes, and
++ * which of them the firmware reports is set when the panel goes off.
++ */
++static void rmi_f12_report_wakeup_gesture(struct rmi_function *fn,
++					  struct f12_data *f12, u32 valid_bytes)
++{
++	struct input_dev *input = f12->sensor.input;
++	u8 gesture;
++
++	gesture = f12->data4_offset < valid_bytes ?
++		  f12->sensor.data_pkt[f12->data4_offset] : 0;
++	/*
++	 * OnePlus reads the type at 0x000a on the S3706 while the descriptors
++	 * put Data4 elsewhere (0x0059 on the 6T); until a tap shows which is
++	 * right, the shipped address is tried when the other is no gesture.
++	 */
++	if (gesture != RMI_F12_GESTURE_DOUBLE_TAP &&
++	    gesture != RMI_F12_GESTURE_SINGLE_TAP) {
++		u8 shipped;
++
++		if (!rmi_read(fn->rmi_dev, 0x000a, &shipped))
++			gesture = shipped;
++	}
++	dev_info(&fn->dev, "wakeup gesture %#04x\n", gesture);
++	if (gesture != RMI_F12_GESTURE_DOUBLE_TAP &&
++	    gesture != RMI_F12_GESTURE_SINGLE_TAP)
++		return;
++
++	/* Holds off a suspend already under way, so the key gets read. */
++	pm_wakeup_event(fn->rmi_dev->xport->dev, 0);
++	input_report_key(input, KEY_WAKEUP, 1);
++	input_sync(input);
++	input_report_key(input, KEY_WAKEUP, 0);
++	input_sync(input);
++}
++
+ static irqreturn_t rmi_f12_attention(int irq, void *ctx)
+ {
+ 	struct rmi_function *fn = ctx;
+@@ -305,6 +350,11 @@ static irqreturn_t rmi_f12_attention(int irq, void *ctx)
+ 		}
+ 	}
+ 
++	if (f12->wakeup_gesture) {
++		rmi_f12_report_wakeup_gesture(fn, f12, valid_bytes);
++		return IRQ_HANDLED;
++	}
++
+ 	if (f12->data1)
+ 		rmi_f12_process_objects(f12, &sensor->data_pkt[f12->data1_offset],
+ 					valid_bytes);
+@@ -314,6 +364,81 @@ static irqreturn_t rmi_f12_attention(int irq, void *ctx)
+ 	return IRQ_HANDLED;
+ }
+ 
++static int rmi_f12_write_wakeup_gesture(struct rmi_function *fn,
++					struct f12_data *f12, bool on)
++{
++	const struct rmi_register_desc_item *item;
++	struct rmi_device *rmi_dev = fn->rmi_dev;
++	u16 addr;
++	u32 size;
++	u8 flags;
++	u8 buf[3];
++	int error;
++
++	item = rmi_get_register_desc_item(&f12->control_reg_desc, 20);
++	if (!item)
++		return -ENODEV;
++
++	addr = fn->fd.control_base_addr +
++	       rmi_register_desc_calc_reg_offset(&f12->control_reg_desc, 20);
++	size = min(item->reg_size, 3U);
++	/*
++	 * Subpacket 0 (X and Y motion suppression) comes ahead of the report
++	 * flags: OnePlus's driver and Synaptics' DSX driver both change byte
++	 * 2 of the three.
++	 */
++	flags = rmi_register_desc_has_subpacket(item, 0) ? 2 : 0;
++	if (flags >= size)
++		return -ENODEV;
++
++	error = rmi_read_block(rmi_dev, addr, buf, size);
++	if (error)
++		return error;
++
++	if (on)
++		buf[flags] |= RMI_F12_CTRL20_WAKEUP_GESTURE;
++	else
++		buf[flags] &= ~RMI_F12_CTRL20_WAKEUP_GESTURE;
++
++	return rmi_write_block(rmi_dev, addr, buf, size);
++}
++
++/*
++ * The controller scans in low power and interrupts only for a tap. A
++ * finger still down from before reports nothing more, so it is lifted
++ * here or it would stay down until the next frame with the panel on.
++ */
++int rmi_f12_set_wakeup_gesture(struct rmi_function *fn, bool on)
++{
++	struct f12_data *f12 = dev_get_drvdata(&fn->dev);
++	struct rmi_2d_sensor *sensor;
++	int error;
++	int i;
++
++	if (!f12 || !f12->data4)
++		return -ENODEV;
++
++	error = rmi_f12_write_wakeup_gesture(fn, f12, on);
++	if (error)
++		return error;
++
++	f12->wakeup_gesture = on;
++	if (!on)
++		return 0;
++
++	sensor = &f12->sensor;
++	if (sensor->report_abs && sensor->input->mt) {
++		for (i = 0; i < sensor->nbr_fingers; i++) {
++			input_mt_slot(sensor->input, i);
++			input_mt_report_slot_inactive(sensor->input);
++		}
++		input_mt_sync_frame(sensor->input);
++		input_sync(sensor->input);
++	}
++
++	return 0;
++}
++
+ static int rmi_f12_update_dribble(struct rmi_function *fn, struct f12_data *f12)
+ {
+ 	const struct rmi_register_desc_item *item;
+@@ -369,9 +494,17 @@ static int rmi_f12_update_dribble(struct rmi_function *fn, struct f12_data *f12)
+ static int rmi_f12_write_control_regs(struct rmi_function *fn)
+ {
+ 	struct f12_data *f12 = dev_get_drvdata(&fn->dev);
++	int error;
++
++	if (f12->has_dribble && f12->sensor.dribble != RMI_REG_STATE_DEFAULT) {
++		error = rmi_f12_update_dribble(fn, f12);
++		if (error)
++			return error;
++	}
+ 
+-	if (f12->has_dribble && f12->sensor.dribble != RMI_REG_STATE_DEFAULT)
+-		return rmi_f12_update_dribble(fn, f12);
++	/* A controller reset clears the gesture mode along with the rest. */
++	if (f12->wakeup_gesture)
++		return rmi_f12_write_wakeup_gesture(fn, f12, true);
+ 
+ 	return 0;
+ }
+@@ -441,6 +574,39 @@ static int rmi_f12_sensor_init(struct rmi_function *fn, struct f12_data *f12)
+ 	return 0;
+ }
+ 
++/*
++ * The addresses come from the register descriptors; OnePlus hardcodes them
++ * for the S3706 (Data4 at 0x000a, Ctrl20 at control base + 6). Both are
++ * logged so the two can be compared on the phone.
++ */
++static void rmi_f12_probe_wakeup_gesture(struct rmi_function *fn,
++					 struct f12_data *f12)
++{
++	const struct rmi_register_desc_item *ctrl20;
++	u16 ctrl20_addr;
++	u8 buf[3] = { 0 };
++	int error;
++
++	ctrl20 = rmi_get_register_desc_item(&f12->control_reg_desc, 20);
++	if (!f12->data4 || !ctrl20) {
++		dev_info(&fn->dev, "no wakeup gesture registers (Data4 %s, Ctrl20 %s)\n",
++			 f12->data4 ? "yes" : "no", ctrl20 ? "yes" : "no");
++		return;
++	}
++
++	ctrl20_addr = fn->fd.control_base_addr +
++		      rmi_register_desc_calc_reg_offset(&f12->control_reg_desc, 20);
++	error = rmi_read_block(fn->rmi_dev, ctrl20_addr, buf,
++			       min(ctrl20->reg_size, 3U));
++	dev_info(&fn->dev,
++		 "wakeup gesture: Data4 at %#06x (OnePlus 0x000a), Ctrl20 at %#06x size %u subpacket0 %d (OnePlus %#06x), Ctrl20 %*ph (%d)\n",
++		 fn->fd.data_base_addr + f12->data4_offset, ctrl20_addr,
++		 ctrl20->reg_size, rmi_register_desc_has_subpacket(ctrl20, 0),
++		 fn->fd.control_base_addr + 6, (int)sizeof(buf), buf, error);
++
++	input_set_capability(f12->sensor.input, EV_KEY, KEY_WAKEUP);
++}
++
+ static int rmi_f12_probe(struct rmi_function *fn)
+ {
+ 	struct f12_data *f12;
+@@ -557,6 +723,11 @@ static int rmi_f12_probe(struct rmi_function *fn)
+ 			sensor->attn_size += item->reg_size;
+ 			break;
+ 
++		case 4:
++			f12->data4 = item;
++			f12->data4_offset = data_offset;
++			break;
++
+ 		case 5:
+ 			f12->data5 = item;
+ 			f12->data5_offset = data_offset;
+@@ -607,6 +778,9 @@ static int rmi_f12_probe(struct rmi_function *fn)
+ 	if (ret)
+ 		return ret;
+ 
++	if (drvdata->tap_wake)
++		rmi_f12_probe_wakeup_gesture(fn, f12);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/input/rmi4/rmi_i2c.c b/drivers/input/rmi4/rmi_i2c.c
+index e11d0acb9..444086a55 100644
+--- a/drivers/input/rmi4/rmi_i2c.c
++++ b/drivers/input/rmi4/rmi_i2c.c
+@@ -27,6 +27,7 @@
+  *
+  * @supplies: Array of voltage regulators
+  * @startup_delay: Milliseconds to pause after powering up the regulators
++ * @powered_in_suspend: The regulators stayed on through system suspend
+  */
+ struct rmi_i2c_xport {
+ 	struct rmi_transport_dev xport;
+@@ -40,6 +41,7 @@ struct rmi_i2c_xport {
+ 
+ 	struct regulator_bulk_data supplies[2];
+ 	u32 startup_delay;
++	bool powered_in_suspend;
+ };
+ 
+ #define RMI_PAGE_SELECT_REGISTER 0xff
+@@ -297,8 +299,16 @@ static int rmi_i2c_suspend(struct device *dev)
+ 	if (ret)
+ 		dev_warn(dev, "Failed to resume device: %d\n", ret);
+ 
+-	regulator_bulk_disable(ARRAY_SIZE(rmi_i2c->supplies),
+-			       rmi_i2c->supplies);
++	/*
++	 * Following a panel that is off, the sensor sleeps or waits for a
++	 * tap; without its supplies it would miss the tap and come back
++	 * from reset scanning at full rate.
++	 */
++	rmi_i2c->powered_in_suspend =
++		rmi_driver_panel_off(rmi_i2c->xport.rmi_dev);
++	if (!rmi_i2c->powered_in_suspend)
++		regulator_bulk_disable(ARRAY_SIZE(rmi_i2c->supplies),
++				       rmi_i2c->supplies);
+ 
+ 	return ret;
+ }
+@@ -309,12 +319,15 @@ static int rmi_i2c_resume(struct device *dev)
+ 	struct rmi_i2c_xport *rmi_i2c = i2c_get_clientdata(client);
+ 	int ret;
+ 
+-	ret = regulator_bulk_enable(ARRAY_SIZE(rmi_i2c->supplies),
+-				    rmi_i2c->supplies);
+-	if (ret)
+-		return ret;
++	if (!rmi_i2c->powered_in_suspend) {
++		ret = regulator_bulk_enable(ARRAY_SIZE(rmi_i2c->supplies),
++					    rmi_i2c->supplies);
++		if (ret)
++			return ret;
+ 
+-	msleep(rmi_i2c->startup_delay);
++		msleep(rmi_i2c->startup_delay);
++	}
++	rmi_i2c->powered_in_suspend = false;
+ 
+ 	ret = rmi_driver_resume(rmi_i2c->xport.rmi_dev, true);
+ 	if (ret)
+diff --git a/include/linux/rmi.h b/include/linux/rmi.h
+index 4ba2cefac..91d932a4a 100644
+--- a/include/linux/rmi.h
++++ b/include/linux/rmi.h
+@@ -367,6 +367,9 @@ struct rmi_driver_data {
+ 
+ 	struct rmi4_attn_data attn_data;
+ 	DECLARE_KFIFO(attn_fifo, struct rmi4_attn_data, 16);
++
++	/* Set when the sensor follows a panel (a "panel" device tree link) */
++	struct rmi_tap_wake *tap_wake;
+ };
+ 
+ int rmi_register_transport_device(struct rmi_transport_dev *xport);
+@@ -377,4 +380,5 @@ void rmi_set_attn_data(struct rmi_device *rmi_dev, unsigned long irq_status,
+ 
+ int rmi_driver_suspend(struct rmi_device *rmi_dev, bool enable_wake);
+ int rmi_driver_resume(struct rmi_device *rmi_dev, bool clear_wake);
++bool rmi_driver_panel_off(struct rmi_device *rmi_dev);
+ #endif

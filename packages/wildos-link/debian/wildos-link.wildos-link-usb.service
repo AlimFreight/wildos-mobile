@@ -1,0 +1,12 @@
+[Unit]
+Description=Wild OS phone link network over USB
+After=wildos-usb-bridge.service NetworkManager.service
+Before=wildos-link.service
+
+[Service]
+ExecStart=/usr/libexec/wildos/wildos-link-usb
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

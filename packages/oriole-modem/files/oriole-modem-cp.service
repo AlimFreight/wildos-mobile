@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Pixel 6 modem CP boot (wild-cbd)
+Requires=oriole-modem-rfsd.service
+After=oriole-modem-rfsd.service systemd-tmpfiles-setup.service
+# Stop ModemManager before powering the CP off: stopped in parallel, its
+# shutdown commands got no answer and it sat out its 90 s stop timeout
+Before=ModemManager.service
+RequiresMountsFor=/run/oriole/modem /run/oriole/efs /run/oriole/modem_userdata /run/oriole/persist
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The CP firmware and NV are the phone's own (modem_a, efs, modem_userdata);
+# the handover block comes from /usr/lib/oriole-modem/handover.conf. cpif is
+# loaded (after the GPU is up) by oriole-modem-rfsd.service.
+Environment=MODEM_BIN=/run/oriole/modem/images/default/modem.bin
+Environment=NV=/run/oriole-modem/nv
+ExecStartPre=/bin/sleep 3
+ExecStart=/usr/bin/wild-cbd -i ${MODEM_BIN} -f NV_NORM=${NV}/nv_normal.bin -f NV_PROT=${NV}/nv_protected.bin -H /usr/lib/oriole-modem/handover.conf boot
+# ModemManager (plugin "shannon") only sees umts_ipc0 while this flag exists
+# (77-mm-shannon.rules): set it once the CP is up, drop it before poweroff
+ExecStartPost=/bin/sh -c 'touch /run/shannon-cp-online; udevadm trigger --action=change --subsystem-match=cpif --subsystem-match=net'
+ExecStop=/bin/sh -c 'rm -f /run/shannon-cp-online; udevadm trigger --action=change --subsystem-match=cpif --subsystem-match=net; udevadm settle -t 5; sleep 1'
+ExecStop=/usr/bin/wild-cbd poweroff
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

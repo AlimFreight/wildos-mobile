@@ -1,0 +1,25 @@
+Source: wildos-android
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-android
+Architecture: all
+Depends: ${misc:Depends},
+         waydroid,
+         lxc,
+         dnsmasq-base,
+         nftables,
+         openssl,
+         pkexec,
+         python3
+Description: Android apps for Wild OS (Waydroid), an optional install
+ Wild OS's settings for Waydroid: the firewall rules its container needs
+ and software rendering, kept across Waydroid's own upgrades, and the
+ helpers the Store uses to download and remove Android and to get F-Droid
+ and Aurora Store from F-Droid's signed repository. Never in the
+ standard image: it reaches a phone only as the Android apps system
+ extension, when the person turns Android apps on (docs/android-apps.md).

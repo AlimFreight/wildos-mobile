@@ -1,0 +1,6 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wild-pim
+
+Files: *
+Copyright: 2026 Wild OS
+License: GPL-3.0-or-later

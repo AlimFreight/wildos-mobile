@@ -1,0 +1,7 @@
+[Unit]
+Description=Adaptive charging: full shortly before the next alarm
+ConditionPathExists=/etc/wildos/adaptive-charging
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/wild-settings/wild-adaptive-charge

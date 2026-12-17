@@ -1,0 +1,15 @@
+[Unit]
+Description=Wild OS VPN lockdown (the last rules, before the network)
+Documentation=file:///usr/lib/wildos-mobile/vpn-lockdown
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+After=local-fs.target wildos-firewall.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos-mobile/vpn-lockdown boot
+
+[Install]
+WantedBy=sysinit.target

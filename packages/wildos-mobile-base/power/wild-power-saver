@@ -1,0 +1,129 @@
+#!/usr/bin/python3
+"""Battery Saver's schedule (Settings > Battery > Battery Saver), as a user
+service so it holds whether or not the shell is running.
+
+Reads power/saverAt (percent, 0 never) and power/saverOffWhenCharged
+from ~/.config/wildos/shell.conf (battery/ where power/ is not set yet) (docs/settings-keys.md) and switches
+power-profiles-daemon's profile from UPower's battery level and state:
+
+  * on, once, as the level falls to saverAt while not charging
+  * turned off by hand after that, it stays off until the battery has been
+    charged past saverAt again
+  * with saverOffWhenCharged, off on the charger at 90%
+"""
+
+import os
+import sys
+
+import dbus
+import dbus.mainloop.glib
+from gi.repository import GLib
+
+import wildos_shellconf as conf
+
+UPOWER = "org.freedesktop.UPower"
+DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
+PROPS = "org.freedesktop.DBus.Properties"
+PPD = [("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+       ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")]
+# UPower's states: charging, fully charged, pending charge. The phone is on
+# a charger in all three.
+ON_CHARGER = {1, 4, 5}
+OFF_WHEN_CHARGED_AT = 90
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+class Saver:
+    def __init__(self):
+        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+        self.bus = dbus.SystemBus()
+        self.path = conf.shell_conf(os.path.expanduser("~"))
+        self.armed = True
+        self.read_settings()
+
+    def read_settings(self):
+        ini = conf.read_ini(self.path)
+        # Settings writes power/; shells before that read battery/.
+        at = ini.get("power/saverAt", ini.get("battery/saverAt"))
+        off = ini.get("power/saverOffWhenCharged", ini.get("battery/saverOffWhenCharged"))
+        self.at = max(0, min(50, conf.as_int(at, 15)))
+        self.off_when_charged = conf.as_bool(off, True)
+
+    def battery(self):
+        try:
+            obj = self.bus.get_object(UPOWER, DISPLAY)
+            p = dbus.Interface(obj, PROPS).GetAll("org.freedesktop.UPower.Device")
+        except dbus.DBusException:
+            return None
+        # Type 2 is a battery; a phone without one reports nothing useful.
+        if not p.get("IsPresent") or int(p.get("Type", 0)) != 2:
+            return None
+        return float(p.get("Percentage", 0)), int(p.get("State", 0)) in ON_CHARGER
+
+    def ppd(self):
+        for name, path in PPD:
+            try:
+                obj = self.bus.get_object(name, path)
+                iface = dbus.Interface(obj, PROPS)
+                return name, iface, str(iface.Get(name, "ActiveProfile"))
+            except dbus.DBusException:
+                continue
+        return None, None, None
+
+    def set_saver(self, on):
+        name, iface, _ = self.ppd()
+        if iface is None:
+            return
+        profile = "power-saver" if on else "balanced"
+        try:
+            iface.Set(name, "ActiveProfile", dbus.String(profile, variant_level=1))
+            log("battery saver", "on" if on else "off")
+        except dbus.DBusException as e:
+            log("could not set", profile + ":", e.get_dbus_message())
+
+    def check(self, *_):
+        b = self.battery()
+        _, _, profile = self.ppd()
+        if b is None or profile is None:
+            return
+        level, charging = b
+        saver = profile == "power-saver"
+        if charging:
+            if level > self.at:
+                self.armed = True
+            if self.off_when_charged and level >= OFF_WHEN_CHARGED_AT and saver:
+                self.set_saver(False)
+        elif self.at > 0 and self.armed and level <= self.at:
+            self.armed = False
+            if not saver:
+                self.set_saver(True)
+
+    def settings_changed(self, *_):
+        if self.watch.wait(0):
+            self.read_settings()
+            self.check()
+        return True
+
+    def run(self):
+        self.bus.add_signal_receiver(self.check, signal_name="PropertiesChanged",
+                                     dbus_interface=PROPS, bus_name=UPOWER, path=DISPLAY)
+        self.watch = conf.Watch()
+        self.watch.add(self.path)
+        GLib.io_add_watch(self.watch.fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN, self.settings_changed)
+        self.check()
+        GLib.MainLoop().run()
+
+
+def main(argv):
+    if argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    Saver().run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

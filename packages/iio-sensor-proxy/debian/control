@@ -1,0 +1,45 @@
+Source: iio-sensor-proxy
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+XSBC-Original-Maintainer: Ritesh Raj Sarraf <rrs@debian.org>
+Build-Depends:
+	debhelper-compat (= 13),
+	libgudev-1.0-dev,
+	meson,
+	systemd-dev,
+	libpolkit-gobject-1-dev,
+	libssc-dev (>= 0.4.0) [arm64],
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
+
+Package: iio-sensor-proxy
+Architecture: linux-any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Suggests: systemd
+Description: IIO sensors to D-Bus proxy
+ Industrial I/O subsystem is intended to provide support for devices
+ that in some sense are analog to digital or digital to analog convertors
+ .
+ Devices that fall into this category are:
+  * ADCs
+  * Accelerometers
+  * Gyros
+  * IMUs
+  * Capacitance to Digital Converters (CDCs)
+  * Pressure Sensors
+  * Color, Light and Proximity Sensors
+  * Temperature Sensors
+  * Magnetometers
+  * DACs
+  * DDS (Direct Digital Synthesis)
+  * PLLs (Phase Locked Loops)
+  * Variable/Programmable Gain Amplifiers (VGA, PGA)
+ .
+ Many ultrabooks ship with some of these devices. iio-sensor-proxy is
+ intended to serve as a proxy, providing access to these devices through
+ a D-Bus interface
+ .
+ This is Debian's 3.9 built for Wild OS with the Qualcomm SSC drivers on
+ arm64, reading the sensors behind the sensor DSP through libssc.

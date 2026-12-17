@@ -1,0 +1,57 @@
+diff --git a/libs/platform/platform_linux.cpp b/libs/platform/platform_linux.cpp
+index 4a1e668..43a97b0 100644
+--- a/libs/platform/platform_linux.cpp
++++ b/libs/platform/platform_linux.cpp
+@@ -15,6 +15,8 @@
+ #include "defines.hpp"
+ 
+ #include <algorithm>
++#include <fstream>
++#include <sstream>
+ #include <functional>  // bind
+ #include <initializer_list>
+ #include <optional>
+@@ -167,23 +169,28 @@ std::string Platform::DeviceModel() const
+   return {};
+ }
+ 
++// Wild OS: decide from the routing table instead of opening a connection
++// to a CoMaps server, which told that server every time the app looked.
+ Platform::EConnectionType Platform::ConnectionStatus()
+ {
+-  int socketFd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+-  SCOPE_GUARD(closeSocket, std::bind(&close, socketFd));
+-  if (socketFd < 0)
+-    return EConnectionType::CONNECTION_NONE;
+-
+-  struct sockaddr_in addr;
+-  memset(&addr, 0, sizeof(addr));
+-  addr.sin_family = AF_INET;
+-  addr.sin_port = htons(80);
+-  inet_pton(AF_INET, DEFAULT_CONNECTION_CHECK_IP, &addr.sin_addr);
+-
+-  if (connect(socketFd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0)
+-    return EConnectionType::CONNECTION_NONE;
+-
+-  return EConnectionType::CONNECTION_WIFI;
++  std::ifstream routes("/proc/net/route");
++  std::string line;
++  std::getline(routes, line);  // column names
++  while (std::getline(routes, line))
++  {
++    std::istringstream fields(line);
++    std::string iface, destination;
++    fields >> iface >> destination;
++    if (destination == "00000000")
++      return EConnectionType::CONNECTION_WIFI;
++  }
++  std::ifstream routes6("/proc/net/ipv6_route");
++  while (std::getline(routes6, line))
++  {
++    if (line.rfind("00000000000000000000000000000000 00", 0) == 0 && line.find(" lo") == std::string::npos)
++      return EConnectionType::CONNECTION_WIFI;
++  }
++  return EConnectionType::CONNECTION_NONE;
+ }
+ 
+ Platform::ChargingStatus Platform::GetChargingStatus()

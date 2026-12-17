@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+
+# The daemon's own system user: it owns org.wildos.Link and /var/lib/wildos-link.
+if [ "$1" = configure ] && ! getent passwd wildos-link >/dev/null; then
+    adduser --system --group --home /var/lib/wildos-link --no-create-home --quiet wildos-link
+fi
+
+# dbus read org.wildos.Link.conf when it was unpacked, before the user above
+# existed, so its own="org.wildos.Link" rule matched nobody until a reload.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+fi
+
+# The firewall and NetworkManager read their drop-ins at start; pick up
+# the USB link rules now.
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+    systemctl try-restart wildos-firewall.service >/dev/null 2>&1 || true
+    nmcli general reload >/dev/null 2>&1 || true
+fi
+
+#DEBHELPER#

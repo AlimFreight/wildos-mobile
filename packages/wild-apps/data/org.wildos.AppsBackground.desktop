@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Apps in the background
+Comment=Starts the receivers of apps allowed to run in the background
+Exec=wild-apps background --start-all
+NoDisplay=true
+OnlyShowIn=Wild;
+X-GNOME-Autostart-Phase=Applications
+X-GNOME-AutoRestart=false

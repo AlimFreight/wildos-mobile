@@ -1,0 +1,6 @@
+# The wild-shell lock screen's fingerprint conversation, next to its PIN one
+# (wild-shell). Authentication only, as there: the shell runs as the person
+# and the session is already open. One touch per conversation; the shell
+# starts a new one after each failure while the screen is on, and the PIN
+# always works (README.md, "What the shell needs").
+auth	required	pam_fprintd.so max-tries=1 timeout=30

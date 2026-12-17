@@ -1,0 +1,33 @@
+# Terminal starts bash with this file in place of ~/.bashrc, which it reads
+# in turn, so anything there still wins over the prompt and settings below.
+
+PS1='\[\e[32m\]\u@\h\[\e[90m\]:\[\e[97m\]\w\[\e[90m\]\$ \[\e[0m\]'
+HISTCONTROL=ignoreboth
+HISTSIZE=5000
+HISTFILESIZE=20000
+shopt -s histappend checkwinsize
+alias ls='ls --color=auto'
+alias grep='grep --color=auto'
+
+[ -f ~/.bashrc ] && . ~/.bashrc
+
+# At every prompt: the folder (OSC 7) for the status line, and the command
+# just run (OSC 777) for suggestions. Control characters are taken out so a
+# command cannot end the sequence early.
+__wild_prompt() {
+    history -a
+    local last
+    last=$(HISTTIMEFORMAT= builtin history 1)
+    last=${last//[$'\001'-$'\037']/}
+    printf '\033]7;file://%s%s\007' "$HOSTNAME" "$PWD"
+    printf '\033]777;wild-cmd;%s\007' "$last"
+}
+PROMPT_COMMAND="__wild_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+
+# Nothing inside the app's own space can gain privileges, so sudo cannot
+# work in this shell. With Developer options > Administrator access on,
+# new sessions are shells on the phone itself, where it does.
+sudo() {
+    echo "sudo: turn on Administrator access in Settings, Developer options, then open a new session" >&2
+    return 1
+}

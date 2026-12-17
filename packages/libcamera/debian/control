@@ -1,0 +1,94 @@
+Source: libcamera
+Section: libs
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               libdrm-dev,
+               libegl-dev,
+               libevent-dev,
+               libgles-dev,
+               libgnutls28-dev,
+               libgstreamer-plugins-base1.0-dev,
+               libgstreamer1.0-dev,
+               libjpeg-dev,
+               libpisp-dev [arm64],
+               libsdl2-dev,
+               libtiff-dev,
+               libudev-dev,
+               libyaml-dev,
+               libyuv-dev,
+               meson (>= 1.0.1),
+               openssl,
+               pkgconf,
+               python3-jinja2:native,
+               python3-ply,
+               python3-yaml:native
+Standards-Version: 4.7.0
+Homepage: https://libcamera.org/
+Rules-Requires-Root: no
+
+Package: libcamera0.7
+Architecture: arm64 amd64
+Multi-Arch: same
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Recommends: libcamera-ipa (= ${binary:Version})
+Pre-Depends: ${misc:Pre-Depends}
+Description: complex camera support library, with the Pixel 6 cameras
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ This build carries the patches that run the Pixel 6 (gs101) front and
+ ultra-wide cameras through the simple pipeline and the GPU software ISP.
+
+Package: libcamera-ipa
+Architecture: arm64 amd64
+Multi-Arch: same
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: complex camera support library (IPA modules)
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ The Image Processing Algorithm modules, with tuning for the Pixel 6
+ IMX355 front and IMX386 ultra-wide sensors.
+
+Package: libcamera-v4l2
+Architecture: arm64 amd64
+Multi-Arch: same
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: complex camera support library (V4L2 compatibility layer)
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ The V4L2 compatibility layer, so V4L2 applications see libcamera cameras.
+
+Package: libcamera-tools
+Architecture: arm64 amd64
+Multi-Arch: foreign
+Section: video
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         libcamera-v4l2 (= ${binary:Version})
+Description: complex camera support library (tools)
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ cam, libcamerify and ipa_verify.
+
+Package: gstreamer1.0-libcamera
+Architecture: arm64 amd64
+Multi-Arch: same
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: complex camera support library (GStreamer plugin)
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ The libcamerasrc GStreamer element.
+
+Package: libcamera-dev
+Architecture: arm64 amd64
+Section: libdevel
+Depends: ${misc:Depends}, libcamera0.7 (= ${binary:Version})
+Description: complex camera support library (development files)
+ libcamera handles the low-level control of camera devices and gives
+ applications one interface to them.
+ .
+ Headers and pkg-config files, for rebuilding what links against libcamera.

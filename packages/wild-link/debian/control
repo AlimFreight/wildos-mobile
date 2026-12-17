@@ -1,0 +1,33 @@
+Source: wild-link
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-base-private-dev,
+               qt6-wayland-dev,
+               qt6-wayland-private-dev,
+               qt6-base-dev-tools,
+               qt6-wayland-dev-tools,
+               libwayland-dev,
+               libwayland-bin
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-link
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wildos-link,
+         network-manager,
+         libglib2.0-bin,
+         qt6-wayland,
+         wild-shell (>= 0.3.79)
+Recommends: wild-messages (>= 0.1.8), wild-phone (>= 0.2.11), feedbackd, upower
+Description: Wild OS phone link agent
+ The phone's side of the link with a paired Wild OS PC, in the person's
+ session: notifications with reply, texts, calls, the shared clipboard
+ (passwords and one-time codes stay on the phone), files both ways,
+ instant hotspot, find my phone, media controls and battery. It talks
+ to the wildos-link daemon and the phone's own services, and opens no
+ network connection of its own.

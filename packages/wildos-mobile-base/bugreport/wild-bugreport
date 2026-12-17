@@ -1,0 +1,107 @@
+#!/bin/sh
+# Bundles everything needed to understand a bug into one tarball on the
+# phone: the journal of this boot and the one before (a freeze ends a boot,
+# so the evidence is usually in the previous one), the kernel log kept in
+# pstore across a panic, coredumps with their stacks, what is installed,
+# and the state of memory, processes, display, sensors and power. Nothing
+# leaves the phone; the owner copies the file off or attaches it.
+#
+#   sudo wild-bugreport [NOTE]      prints the path of the tarball
+set -u
+[ "$(id -u)" = 0 ] || exec sudo -- "$0" "$@"
+
+note=${1:-}
+stamp=$(date -u +%Y%m%d-%H%M%S)
+out=/var/lib/wildos/bugreports
+work=$(mktemp -d /tmp/bugreport.XXXXXX)
+name=bugreport-$stamp
+dir=$work/$name
+mkdir -p "$dir" "$out"
+chmod 0750 "$out"
+trap 'rm -rf "$work"' EXIT
+
+# Each piece is best effort: one missing tool must not cost the rest.
+run() {
+    f=$1; shift
+    timeout 30 "$@" > "$dir/$f" 2>&1 || true
+}
+
+[ -n "$note" ] && printf '%s\n' "$note" > "$dir/note.txt"
+{
+    date -u '+%F %T UTC'
+    uname -a
+    cat /etc/os-release 2>/dev/null
+    uptime
+    tr ' ' '\n' < /proc/cmdline
+} > "$dir/summary.txt" 2>&1
+
+run journal-this-boot.txt journalctl -b 0 --no-pager -o short-precise
+run journal-last-boot.txt journalctl -b -1 --no-pager -o short-precise
+run journal-boots.txt journalctl --list-boots --no-pager
+run kernel-this-boot.txt dmesg -T
+run kernel-last-boot.txt journalctl -b -1 -k --no-pager -o short-precise
+
+mkdir -p "$dir/pstore"
+mountpoint -q /sys/fs/pstore || mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+cp -a /sys/fs/pstore/. "$dir/pstore/" 2>/dev/null
+# systemd-pstore moves entries off pstore at boot, into here.
+cp -a /var/lib/systemd/pstore/. "$dir/pstore/" 2>/dev/null
+
+run coredumps.txt coredumpctl list --no-pager
+# Stacks of the newest crashes; the cores themselves stay on the phone
+# (coredumpctl dump PID pulls one when it is needed).
+coredumpctl list --no-pager -q -r 2>/dev/null | awk 'NR<=8 {print $5}' |
+    while read -r pid; do
+        [ -n "$pid" ] && timeout 30 coredumpctl info --no-pager "$pid" \
+            >> "$dir/coredump-stacks.txt" 2>&1
+    done
+
+run packages.txt dpkg-query -W -f '${Package} ${Version} ${db:Status-Abbrev}\n'
+run failed-units.txt systemctl --failed --no-pager
+run user-failed-units.txt sudo -u wild XDG_RUNTIME_DIR=/run/user/1000 systemctl --user --failed --no-pager
+
+run meminfo.txt cat /proc/meminfo
+run processes.txt ps -eo pid,ppid,user,stat,pcpu,pmem,rss,etime,comm,args --sort=-rss
+run top.txt top -b -n 2 -d 1
+run mounts.txt cat /proc/mounts
+run df.txt df -h
+run iomem.txt cat /proc/iomem
+run interrupts.txt cat /proc/interrupts
+
+{
+    for z in /sys/class/thermal/thermal_zone*; do
+        printf '%s %s %s\n' "${z##*/}" "$(cat "$z/type" 2>/dev/null)" "$(cat "$z/temp" 2>/dev/null)"
+    done
+    for b in /sys/class/power_supply/*; do
+        echo "== ${b##*/}"
+        cat "$b/uevent" 2>/dev/null
+    done
+} > "$dir/power-thermal.txt" 2>&1
+
+{
+    for c in /sys/class/drm/card*-*; do
+        printf '%s %s %s\n' "${c##*/}" "$(cat "$c/status" 2>/dev/null)" "$(cat "$c/dpms" 2>/dev/null)"
+    done
+    for b in /sys/class/backlight/*; do
+        printf '%s brightness %s of %s\n' "${b##*/}" "$(cat "$b/brightness" 2>/dev/null)" "$(cat "$b/max_brightness" 2>/dev/null)"
+    done
+    cat /sys/kernel/debug/dri/0/state 2>/dev/null
+} > "$dir/display.txt" 2>&1
+
+run sensors.txt busctl --system introspect net.hadess.SensorProxy /net/hadess/SensorProxy
+run network.txt nmcli -t general status
+run wifi.txt nmcli -t -f IN-USE,SSID,SIGNAL,FREQ device wifi list --rescan no
+
+# The shell's runtime state files (permissions, notifications, flags).
+if [ -d /run/user/1000/wildos ]; then
+    mkdir -p "$dir/shell-runtime"
+    find /run/user/1000/wildos -maxdepth 1 -type f -size -1M \
+        -exec cp {} "$dir/shell-runtime/" \; 2>/dev/null
+fi
+cp /home/wild/.config/wildos/*.conf "$dir/" 2>/dev/null
+
+tar -C "$work" -czf "$out/$name.tar.gz" "$name"
+chmod 0640 "$out/$name.tar.gz"
+# Keep the newest ten.
+ls -1t "$out"/bugreport-*.tar.gz 2>/dev/null | tail -n +11 | xargs -r rm -f
+echo "$out/$name.tar.gz"

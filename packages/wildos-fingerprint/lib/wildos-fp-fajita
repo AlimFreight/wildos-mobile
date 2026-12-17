@@ -1,0 +1,545 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wild OS contributors
+#
+# wildos-fp-fajita: the OnePlus 6T's fingerprint stack in a sandbox, and the
+# bridge fprintd's omamobile_udfps driver talks to. The 6T's counterpart of
+# wildos-fp-chroot (the Pixel 6's), with the same sandbox: OnePlus's legacy
+# HAL module, loaded by our bridge (fajita-fp-bridge), and Qualcomm's
+# qseecomd, which serves the trusted apps' storage, from the owner's own
+# vendor partition (wildos-fp-fajita-setup builds the tree on first start).
+# devices/oneplus-fajita/fingerprint/README.md is the bring-up;
+# fp-chroot.sh there is what this does by hand.
+#
+#   wildos-fp-fajita check        preconditions only; changes nothing
+#   wildos-fp-fajita paths        the paths in use; read-only
+#   wildos-fp-fajita prepare      host side, as root, outside the sandbox
+#                                 (wildos-fp-fajita-prepare.service): modules,
+#                                 the cmnlib firmware, the bridge's sysfs
+#                                 attributes, the reset-loop guard
+#   wildos-fp-fajita start        the stack, in the foreground, supervised
+#                                 (wildos-fp-fajita.service), after this
+#                                 boot's prepare
+#   wildos-fp-fajita stop         the ordered stop, from outside (ExecStop)
+#   wildos-fp-fajita cleanup      what a killed stack cannot remove itself
+#   wildos-fp-fajita ns CMD...    a host command in the stack's namespaces
+#
+# Who runs as whom: the bridge, with OnePlus's HAL and Qualcomm's keymaster
+# and gatekeeper libraries in it, as the wildos-fp user with no capability
+# (Android ran the HAL as "system"); qseecomd as root, as stock ran it, but
+# chrooted with only $QSEECOMD_CAPS (wildos-fp-exec): Android's system user
+# owns its files on persist, and the RPMB's SCSI commands need RAWIO.
+# Neither has a network: private mount, PID, network, IPC and UTS
+# namespaces on top of the unit's.
+#
+# What it writes, approved on 2026-12-05: qseecomd serves TrustZone's
+# routine storage writes, to the RPMB, the ssd partition and persist's data/
+# (mounted read-write in the sandbox only), as OxygenOS did. Never RPMB key
+# provisioning: wildos_qsee refuses the service commands that do it.
+#
+# A TrustZone fault resets the phone. A marker set before qseecomd starts
+# and cleared once the bridge is serving, found at the next boot, makes that
+# boot skip fingerprint once, so a stack that resets the phone cannot do it
+# at every start.
+#
+# WILDOS_FP_TEST=1 (the package tests only) allows overriding the paths; the
+# units never set it.
+set -euo pipefail
+
+LIB=/usr/lib/wildos-fp
+STATE=/var/lib/wildos-fp
+RUN=/run/wildos-fp
+UIDIR=/run/wildos-fp-ui
+PARTDIR=/dev/disk/by-partlabel
+BOOT_ID_FILE=/proc/sys/kernel/random/boot_id
+FW_PATH_PARAM=/sys/module/firmware_class/parameters/path
+if [[ ${WILDOS_FP_TEST:-} == 1 ]]; then
+  LIB=${WILDOS_FP_LIB:-$LIB}
+  STATE=${WILDOS_FP_STATE:-$STATE}
+  RUN=${WILDOS_FP_RUN:-$RUN}
+  UIDIR=${WILDOS_FP_UIDIR:-$UIDIR}
+  BOOT_ID_FILE=${WILDOS_FP_BOOT_ID:-$BOOT_ID_FILE}
+fi
+SHIM=$LIB/fajita-fp-shim.so
+BRIDGE=$LIB/fajita-fp-bridge
+EXEC=$LIB/wildos-fp-exec
+VENDOR=$STATE/android
+IMAGE=$VENDOR/root
+FIRMWARE=$STATE/firmware
+FP_USER=wildos-fp
+TESTING=0
+if [[ ${WILDOS_FP_TEST:-} == 1 ]]; then
+  TESTING=1
+  FP_USER=$(id -un); [[ $EUID != 0 ]] || FP_USER=nobody
+fi
+
+say() { printf 'wildos-fp: %s\n' "$*" >&2; }
+die() { say "error: $*"; exit 1; }
+
+DEVICE_CONF=$LIB/devices/fajita.conf
+HAL="" SENSOR="" PANEL="" SENSOR_VERSION=4 HBM_ATTR="" FP_SYSFS=""
+TOUCH_DEV=/dev/wildos-fp/touch RPMB_SG=/dev/wildos-fp/rpmb-sg SG_MODE=rpmb
+UFS_BSG=/dev/bsg/ufs-bsg0 UFSHC="" QSEECOMD_CAPS="" QSEE_FWDIR=""
+[[ -f $DEVICE_CONF ]] || die "no $DEVICE_CONF"
+# shellcheck source=/dev/null
+. "$DEVICE_CONF"
+# Bring-up tuning without a new image: root's own file next to the stores.
+# shellcheck source=/dev/null
+[[ ! -f $STATE/device.conf ]] || . "$STATE/device.conf"
+
+PENDING=$STATE/start-pending
+PREPARED=$RUN/prepared
+ROOT=$RUN/root
+NSPID=$RUN/ns.pid
+SOCKDIR=$RUN/sock
+INHIBITDIR=$UIDIR/inhibit
+QLOG=$RUN/qseecomd.log
+# Inside the chroot
+C_SOCK=/dev/socket/wildos-fp
+C_UI=/dev/socket/wildos-fp-ui
+C_PROPS=/dev/__omamobile_props__
+C_HBM=/sys/hbm
+C_FP=/sys/devices/platform/fingerprint
+SOC=devices/platform/soc
+
+host_bin() { PATH=/usr/sbin:/usr/bin:/sbin:/bin command -v "$1" || true; }
+CHROOT_BIN=$(host_bin chroot)
+PYTHON_BIN=$(host_bin python3)
+
+fp_ids() {
+  FP_UID=$(id -u "$FP_USER" 2>/dev/null) || die "no $FP_USER user (systemd-sysusers)"
+  FP_GID=$(id -g "$FP_USER")
+  [[ $FP_UID != 0 && $FP_GID != 0 ]] || die "$FP_USER must not be root"
+}
+
+dev_numbers() {
+  local n
+  n=$(stat -L -c '%t %T' "$1" 2>/dev/null) || return 1
+  printf '%d %d\n' "0x${n% *}" "0x${n#* }"
+}
+
+check() {
+  local ok=1
+  ((TESTING)) && { say "test mode: hardware checks skipped"; return 0; }
+  [[ $EUID -eq 0 ]] || die "run as root"
+  [[ -x $CHROOT_BIN && -x $PYTHON_BIN ]] || { say "no chroot or python3 on the host"; ok=0; }
+  id -u "$FP_USER" >/dev/null 2>&1 || { say "no $FP_USER user (systemd-sysusers)"; ok=0; }
+  [[ -f $IMAGE$HAL ]] || { say "no $HAL in $IMAGE (wildos-fp-fajita-setup.service)"; ok=0; }
+  [[ -f $IMAGE/vendor/bin/qseecomd ]] || { say "no qseecomd in $IMAGE"; ok=0; }
+  [[ -f $SHIM && -x $BRIDGE && -f $EXEC ]] || { say "no shim, bridge or wildos-fp-exec in $LIB"; ok=0; }
+  [[ -c /dev/qseecom && -c /dev/ion ]] || { say "no /dev/qseecom or /dev/ion (modprobe wildos_qsee)"; ok=0; }
+  [[ -c /dev/goodix_fp ]] || { say "no /dev/goodix_fp (goodix_oneplus_fp and the sensor's device tree node)"; ok=0; }
+  [[ -c $RPMB_SG ]] || { say "no $RPMB_SG (the RPMB LUN's SCSI generic node; udev rule 70-wildos-fingerprint)"; ok=0; }
+  [[ -c $UFS_BSG ]] || { say "no $UFS_BSG (CONFIG_SCSI_UFS_BSG)"; ok=0; }
+  [[ -c $TOUCH_DEV ]] || { say "no $TOUCH_DEV (the touchscreen; udev rule 70-wildos-fingerprint)"; ok=0; }
+  [[ -b $PARTDIR/persist && -b $PARTDIR/ssd ]] || { say "no persist or ssd partition"; ok=0; }
+  [[ -n $HBM_ATTR && -f $HBM_ATTR ]] || { say "no high brightness attribute ${HBM_ATTR:-(none set)} (the panel driver)"; ok=0; }
+  [[ -f $FP_SYSFS/touch && -f $FP_SYSFS/ui_ready ]] || { say "no $FP_SYSFS/touch or ui_ready (goodix_oneplus_fp)"; ok=0; }
+  ((ok)) || exit 1
+  say "preconditions met (RPMB $(readlink -f "$RPMB_SG"), touch $(readlink -f "$TOUCH_DEV"))"
+}
+
+# The tree is what its MANIFEST says: a changed or added file means it is
+# not the tree wildos-fp-fajita-setup made from the phone's partitions.
+vendor_ok() {
+  local bad
+  [[ -f $VENDOR/MANIFEST ]] ||
+    die "no $VENDOR/MANIFEST: a bring-up tree? Move $VENDOR aside and start wildos-fp-fajita-setup.service"
+  [[ $(cat "$VENDOR/DEVICE" 2>/dev/null) == fajita ]] || die "$VENDOR is not a OnePlus 6T tree"
+  bad=$(cd "$IMAGE" && awk '{print $1 "  " $3}' "$VENDOR/MANIFEST" | sha256sum -c --quiet - 2>&1 | head -3) ||
+    die "the vendor tree does not match its MANIFEST: $bad"
+  [[ $(cd "$IMAGE" && find . -type f | wc -l) == $(wc -l < "$VENDOR/MANIFEST") ]] ||
+    die "the vendor tree has files its MANIFEST does not list"
+}
+
+# --- prepare: host side, as root, outside the sandbox ----------------------
+
+load_modules() {
+  local m
+  for m in wildos_qsee goodix_oneplus_fp; do
+    modprobe -q "$m" 2>/dev/null || true
+  done
+  udevadm settle -t 10 2>/dev/null || true
+  udevadm wait -t 10 /dev/qseecom /dev/ion /dev/goodix_fp "$RPMB_SG" "$TOUCH_DEV" 2>/dev/null || true
+}
+
+# wildos_qsee loads cmnlib and cmnlib64 with the kernel's firmware loader
+# before the first trusted app; /usr is the read-only system, so they come
+# from the data partition through the loader's extra search path. Someone
+# else's path (a firmware directory of the phone's) is used as it is.
+firmware() {
+  local cur dir n
+  [[ -w $FW_PATH_PARAM ]] || die "no $FW_PATH_PARAM: the firmware loader cannot be pointed at cmnlib"
+  cur=$(cat "$FW_PATH_PARAM")
+  [[ -n $cur ]] || cur=$FIRMWARE
+  dir=$cur/$QSEE_FWDIR
+  install -d -m 0755 "$dir"
+  for n in "$IMAGE"/vendor/firmware_mnt/image/cmnlib*; do
+    [[ -f $n ]] || die "no cmnlib in $IMAGE/vendor/firmware_mnt/image"
+    [[ -f $dir/${n##*/} ]] && cmp -s "$n" "$dir/${n##*/}" || install -m 0644 "$n" "$dir/"
+  done
+  [[ $(cat "$FW_PATH_PARAM") == "$cur" ]] || printf '%s' "$cur" > "$FW_PATH_PARAM"
+  say "cmnlib for wildos_qsee in $dir"
+}
+
+# The bridge, as the sandbox user, may write the panel's high brightness
+# switch and the sensor driver's touch and ui_ready, and nothing else there.
+attr_access() {
+  local a
+  for a in "$HBM_ATTR" "$FP_SYSFS/touch" "$FP_SYSFS/ui_ready"; do
+    chgrp "$FP_GID" "$a" && chmod g+w "$a" || die "can't give $FP_USER $a"
+  done
+}
+
+data_dirs() {
+  local rel path part
+  for rel in "$@"; do
+    path=$STATE/data
+    for part in ${rel//\// }; do
+      path=$path/$part
+      [[ ! -L $path ]] || die "unexpected link $path: not touching it. Remove it and start again"
+      [[ -d $path ]] || mkdir -m 0700 "$path"
+    done
+  done
+}
+
+dirs() {
+  install -d -m 0700 "$STATE"
+  install -d -m 0711 "$RUN"
+  install -d -m 0700 -o "$FP_UID" -g "$FP_GID" "$SOCKDIR"
+  install -d -m 0700 -o "$FP_UID" -g "$FP_GID" "$STATE/data"
+  # The HAL's templates, Goodix's scratch, qseecomd's TrustZone files and
+  # the bridge's gatekeeper secret.
+  data_dirs vendor_de/0/fpdata gf_data vendor/tzstorage misc/qsee vendor/wildos-fp-gk
+  # -hP: a link planted there never makes root change what it points to.
+  chown -hPR "$FP_UID:$FP_GID" "$STATE/data"
+  install -d -m 0755 -o "$FP_UID" -g "$FP_GID" "$UIDIR"
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new"
+  install -d -m 1777 "$INHIBITDIR"
+}
+
+prepare() {
+  ((TESTING)) || [[ $EUID -eq 0 ]] || die "run as root"
+  local boot pending
+  boot=$(cat "$BOOT_ID_FILE" 2>/dev/null || echo unknown)
+  rm -f "$PREPARED"
+  if [[ -f $PENDING ]]; then
+    pending=$(cat "$PENDING" 2>/dev/null || true)
+    if [[ ${pending%% *} != "$boot" ]]; then
+      rm -f "$PENDING"
+      die "the last start (${pending#* }) never got as far as the bridge: it may have reset the phone. Skipping fingerprint this boot; the next boot tries again (journalctl -b -1 -u wildos-fp-fajita)"
+    fi
+  fi
+  ((TESTING)) || load_modules
+  check
+  fp_ids
+  vendor_ok
+  ((TESTING)) || firmware
+  dirs
+  ((TESTING)) || attr_access
+  rm -f "$UIDIR/off-reason" 2>/dev/null || true
+  (umask 077; echo "$boot" > "$PREPARED")
+  say "prepared: wildos-fp-fajita.service may start the stack"
+}
+
+# --- start: inside the unit's sandbox ---------------------------------------
+
+write_props() {
+  local dir=$1 f line k v
+  for f in "$IMAGE/system/build.prop" "$IMAGE/vendor/build.prop" "$LIB/props-fajita.conf" \
+      "$STATE/props.conf"; do
+    [[ -f $f ]] || continue
+    while IFS= read -r line; do
+      [[ $line =~ ^[[:space:]]*# || $line != *=* ]] && continue
+      k=${line%%=*} v=${line#*=}
+      [[ $k =~ ^[A-Za-z0-9_.:@-]+$ ]] || continue
+      printf '%s' "$v" > "$dir/$k"
+    done < "$f"
+  done
+  # qseecomd sets this once its listeners are up, and keymaster waits for
+  # it; a stale one from build.prop would let keymaster start too early.
+  rm -f "$dir/vendor.sys.listeners.registered"
+}
+
+# Bind $1 onto $2 (created to match) with the mount options $3 (default
+# read-only and noexec). Every bind is nosuid and nodev.
+bind() {
+  local src=$1 dst=$2 opts=${3:-ro,noexec}
+  if [[ -d $src ]]; then mkdir -p "$dst"; else mkdir -p "$(dirname "$dst")"; : > "$dst"; fi
+  mount --bind "$src" "$dst"
+  mount -o "remount,bind,$opts,nosuid,nodev" "$dst"
+}
+
+# A private node for host device $1 at $2, owner $3:$4, mode $5, type $6
+# (c or b): the chroot never sees the host's /dev.
+node() {
+  local nums
+  nums=$(dev_numbers "$1") || die "no device at $1"
+  mkdir -p "$(dirname "$2")"
+  mknod -m "$5" "$2" "${6:-c}" ${nums% *} ${nums#* }
+  chown "$3:$4" "$2"
+}
+
+setup_dev() {
+  local dev=$ROOT/dev n s ssd ufs
+  mount -t tmpfs -o mode=0755,nosuid,noexec,size=1m dev "$dev"
+  for n in null zero full random urandom; do node "/dev/$n" "$dev/$n" 0 0 0666; done
+  # The bridge (the HAL, keymaster, gatekeeper) and qseecomd both talk to
+  # TrustZone and share ION buffers with it.
+  for n in qseecom ion goodix_fp; do node "/dev/$n" "$dev/$n" "$FP_UID" "$FP_GID" 0600; done
+  node "$TOUCH_DEV" "$dev/input/touchscreen" "$FP_UID" "$FP_GID" 0400
+  # qseecomd's alone, root's: the RPMB, the UFS descriptor queries and the
+  # secure storage partition.
+  for s in /dev/sg[0-9]*; do
+    [[ -c $s ]] || continue
+    if [[ $SG_MODE == all ]]; then node "$s" "$dev/${s#/dev/}" 0 0 0600
+    else node "$RPMB_SG" "$dev/${s#/dev/}" 0 0 0600; fi
+  done
+  node "$UFS_BSG" "$dev/bsg/ufs-bsg0" 0 0 0600
+  ssd=$(readlink -f "$PARTDIR/ssd")
+  node "$ssd" "$dev/block/ssd" 0 0 0600 b
+  ufs=$dev${UFSHC#/dev}
+  mkdir -p "$ufs/by-name"
+  ln -s "$UFSHC" "$dev/block/bootdevice"
+  ln -s /dev/block/ssd "$ufs/by-name/ssd"
+  mkdir -p "$dev/socket"
+  bind "$SOCKDIR" "$dev/socket/wildos-fp" rw,noexec
+  bind "$UIDIR" "$dev/socket/wildos-fp-ui" rw,noexec
+  mkdir -p "$ROOT$C_PROPS"
+  mount -t tmpfs -o mode=0700,nosuid,nodev,noexec,size=16m props "$ROOT$C_PROPS"
+  write_props "$ROOT$C_PROPS"
+  chown -R "$FP_UID:$FP_GID" "$ROOT$C_PROPS"
+  mount -o remount,ro,nosuid,noexec "$dev"
+}
+
+# A fake sysfs: stand-ins for the panel and touch files OnePlus's HAL reads
+# and writes (its own hbm, notify_dim and aod writes land here; the bridge
+# drives the real panel), and the three real attributes the bridge writes.
+setup_sys() {
+  local sys=$ROOT/sys mdp f fp
+  mount -t tmpfs -o mode=0755,nosuid,nodev,noexec,size=1m sysfs-skel "$sys"
+  bind /sys/devices/system/cpu "$sys/devices/system/cpu"
+  mdp=$sys/$SOC/ae00000.qcom,mdss_mdp
+  mkdir -p "$mdp/drm/card0/card0-DSI-1" "$mdp/backlight/panel0-backlight" \
+    "$sys/$SOC/a90000.i2c/i2c-4/4-0020" "$sys/$SOC/soc:fingerprint_detect" "$sys/devices/soc0"
+  for f in hbm notify_dim aod; do echo 0 > "$mdp/drm/card0/card0-DSI-1/$f"; done
+  cat /sys/class/backlight/*/brightness 2>/dev/null | head -n1 > "$mdp/backlight/panel0-backlight/brightness" || true
+  echo 0 > "$sys/$SOC/a90000.i2c/i2c-4/4-0020/tp_gesture_touch_hold"
+  echo "$SENSOR_VERSION" > "$sys/$SOC/soc:fingerprint_detect/sensor_version"
+  for f in family machine revision soc_id; do
+    cat "/sys/devices/soc0/$f" > "$sys/devices/soc0/$f" 2>/dev/null || true
+  done
+  find "$sys" -path "$sys/devices/system" -prune -o -type f -exec chown "$FP_UID:$FP_GID" {} +
+  fp=$ROOT$C_FP
+  for f in touch ui_ready; do bind "$FP_SYSFS/$f" "$fp/$f" rw,noexec; done
+  bind "$HBM_ATTR" "$ROOT$C_HBM" rw,noexec
+}
+
+setup_proc() {
+  local p
+  mount -t proc -o nosuid,nodev,noexec,hidepid=invisible proc "$ROOT/proc"
+  # The kernel command line and bootconfig carry the bootloader's serial.
+  : > "$RUN/empty"
+  for p in cmdline bootconfig; do
+    [[ -e $ROOT/proc/$p ]] && { mount --bind "$RUN/empty" "$ROOT/proc/$p"; mount -o remount,bind,ro "$ROOT/proc/$p"; }
+  done
+  return 0
+}
+
+setup() {
+  local d old
+  # The unit's UMask=0077 would make the skeleton root's only, and the
+  # sandbox user could then not reach /wildos, /dev or /data.
+  old=$(umask)
+  umask 022
+  mkdir -p "$ROOT"
+  mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m wildos-fp "$ROOT"
+  for d in system vendor apex; do bind "$IMAGE/$d" "$ROOT/$d" ro; done
+  mkdir -p "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/data" "$ROOT/tmp" \
+    "$ROOT/mnt/vendor/persist" "$ROOT/persist" "$ROOT/wildos"
+  ln -s /system/bin "$ROOT/bin"
+  ln -s /system/etc "$ROOT/etc"
+  mount -t tmpfs -o mode=1777,nosuid,nodev,noexec,size=16m tmp "$ROOT/tmp"
+  bind "$SHIM" "$ROOT/wildos/fajita-fp-shim.so" ro
+  bind "$BRIDGE" "$ROOT/wildos/fajita-fp-bridge" ro
+  setup_proc
+  setup_dev
+  setup_sys
+  bind "$STATE/data" "$ROOT/data" rw,noexec
+  # persist read-write in this namespace only: qseecomd keeps the trusted
+  # apps' files in its data/, which belongs to Android's system user.
+  mount -o rw,nosuid,nodev,noexec "$PARTDIR/persist" "$ROOT/mnt/vendor/persist"
+  mount --bind "$ROOT/mnt/vendor/persist" "$ROOT/persist"
+  mount -o remount,ro,nosuid,nodev "$ROOT"
+  umask "$old"
+}
+
+ANDROID_ENV=(PATH=/system/bin:/vendor/bin
+  LD_LIBRARY_PATH=/vendor/lib64:/system/lib64:/apex/com.android.art/lib64
+  LD_PRELOAD=/wildos/fajita-fp-shim.so "OMAMOBILE_FP_PROPS=$C_PROPS")
+
+declare -A PIDS=()
+
+# The bridge, as the sandbox user. The log prefix runs in a process
+# substitution, so $! is the program itself.
+spawn_user() {
+  local name=$1; shift
+  say "starting $name"
+  env -i "${ANDROID_ENV[@]}" OMAMOBILE_FP_LOGLEVEL="${WILDOS_FP_LOGLEVEL:-3}" \
+    "$CHROOT_BIN" --userspec="$FP_UID:$FP_GID" --groups="$FP_GID" "$ROOT" "$@" \
+    > >(sed -u "s/^/[$name] /") 2>&1 &
+  PIDS[$name]=$!
+}
+
+# qseecomd, as root with only $QSEECOMD_CAPS. Its output is kept too: it
+# says when its listeners are up.
+spawn_qseecomd() {
+  say "starting qseecomd (capabilities: $QSEECOMD_CAPS)"
+  : > "$QLOG"
+  env -i "$PYTHON_BIN" -I "$EXEC" "$ROOT" "$QSEECOMD_CAPS" "${ANDROID_ENV[@]}" \
+    OMAMOBILE_FP_KEEP_IDS=1 OMAMOBILE_FP_LOGLEVEL="${WILDOS_FP_LOGLEVEL:-3}" /vendor/bin/qseecomd \
+    > >(tee -a "$QLOG" | sed -u "s/^/[qseecomd] /") 2>&1 &
+  PIDS[qseecomd]=$!
+}
+
+alive() {
+  local st
+  st=$(sed 's/^.*) //' "$ROOT/proc/$1/stat" 2>/dev/null) || return 1
+  [[ -n $st && ${st%% *} != Z ]]
+}
+
+stop_children() {
+  local tenths=$1 n p i any; shift
+  for n in "$@"; do
+    p=${PIDS[$n]:-}
+    [[ -n $p ]] && kill -TERM "$p" 2>/dev/null || true
+  done
+  for ((i = 0; i < tenths; i++)); do
+    any=0
+    for n in "$@"; do
+      p=${PIDS[$n]:-}
+      [[ -n $p ]] && alive "$p" && any=1
+    done
+    ((any)) || return 0
+    sleep 0.1
+  done
+  say "still running after $((tenths / 10)) s: $*"
+}
+
+# The bridge first (it cancels the HAL and turns the panel's high
+# brightness off), qseecomd last, so no storage request is cut off.
+STOPPING=''
+stop() {
+  local code=${1:-0}
+  [[ -n $STOPPING ]] && exit "$code"
+  STOPPING=1
+  trap '' TERM INT
+  say "stopping: the bridge first, qseecomd last"
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new"
+  stop_children 100 bridge
+  stop_children 50 qseecomd
+  kill -TERM 0 2>/dev/null || true
+  exit "$code"
+}
+
+ns_pid_record() {
+  local k v _
+  while read -r k v _; do
+    [[ $k == NSpid: ]] && { printf '%s\n' "$v" > "$NSPID"; return 0; }
+  done < /proc/self/status
+  die "no NSpid in /proc/self/status"
+}
+
+start() {
+  local boot i
+  if [[ -z ${WILDOS_FP_IN_NS:-} ]]; then
+    check
+    boot=$(cat "$BOOT_ID_FILE" 2>/dev/null || echo unknown)
+    [[ $(cat "$PREPARED" 2>/dev/null) == "$boot" ]] ||
+      die "wildos-fp-fajita-prepare.service did not run in this boot"
+    rm -f "$NSPID"
+    exec unshare --mount --propagation private --pid --net --ipc --uts --fork --kill-child \
+      env WILDOS_FP_IN_NS=1 "$0" start
+  fi
+  fp_ids
+  ns_pid_record
+  trap 'stop 0' TERM INT
+  trap 'stop $?' EXIT
+  setup
+  echo "$(cat "$BOOT_ID_FILE" 2>/dev/null || echo unknown) $(date -Is)" > "$PENDING"
+
+  spawn_qseecomd
+  # qseecomd sets vendor.sys.listeners.registered only once all ten of its
+  # listeners start, and four (secure UI, SPU, GP request cancel, output
+  # protection) are not part of this phone's stack; the storage ones
+  # keymaster needs are up when it says its interrupt services started.
+  for ((i = 0; i < 100; i++)); do
+    grep -q 'interrupt services: Started' "$QLOG" 2>/dev/null && break
+    alive "${PIDS[qseecomd]}" || die "qseecomd exited"
+    sleep 0.1
+  done
+  ((i < 100)) || say "qseecomd never said its interrupt services started; going on"
+  printf true > "$ROOT$C_PROPS/vendor.sys.listeners.registered"
+  chown "$FP_UID:$FP_GID" "$ROOT$C_PROPS/vendor.sys.listeners.registered"
+
+  spawn_user bridge /wildos/fajita-fp-bridge --hal "$HAL" \
+    --socket $C_SOCK/bridge.sock --touch /dev/input/touchscreen \
+    --fp-sysfs $C_FP --hbm $C_HBM --ui-state $C_UI/state.json --inhibit $C_UI/inhibit \
+    --sensor "$SENSOR" --panel "$PANEL" \
+    ${WILDOS_FP_HBM_SETTLE_MS:+--settle "$WILDOS_FP_HBM_SETTLE_MS"}
+  # The bridge listens once the HAL is open and keymaster has agreed its
+  # shared key: past the point where a bad start would have reset the phone.
+  for ((i = 0; i < 600; i++)); do
+    [[ -S $SOCKDIR/bridge.sock ]] && break
+    alive "${PIDS[bridge]}" || die "the bridge exited"
+    sleep 0.1
+  done
+  [[ -S $SOCKDIR/bridge.sock ]] || die "the bridge did not listen in 60 s"
+  rm -f "$PENDING"
+  say "running"
+  wait -n || true
+  [[ -n $STOPPING ]] || say "a service exited"
+  stop 1
+}
+
+ns_pid() {
+  [[ -f $NSPID ]] || die "not running"
+  cat "$NSPID"
+}
+
+ns() {
+  (($#)) || die "usage: wildos-fp-fajita ns CMD..."
+  exec nsenter --target "$(ns_pid)" --mount --pid --net --ipc --uts "$@"
+}
+
+# unshare does not pass TERM on (util-linux 2.41), so ExecStop hands it to
+# the runner, the namespace's PID 1, and waits for the namespace to go.
+stop_unit() {
+  local p i
+  [[ -f $NSPID ]] || { say "stop: no $NSPID, nothing to stop"; return 0; }
+  p=$(cat "$NSPID")
+  [[ $p =~ ^[0-9]+$ ]] || { say "stop: $NSPID holds no PID"; return 0; }
+  kill -TERM "$p" || { say "stop: could not signal the runner ($p)"; return 0; }
+  for ((i = 0; i < 250; i++)); do
+    [[ -d /proc/$p ]] || return 0
+    sleep 0.1
+  done
+  say "the runner did not stop in 25 s"
+}
+
+cleanup() {
+  rm -f "$UIDIR/state.json" "$UIDIR/state.json.new" "$NSPID"
+}
+
+case ${1:-} in
+  check) check ;;
+  prepare) prepare ;;
+  paths) printf '%s\n' "vendor=$VENDOR" "state=$STATE" "run=$RUN" "uidir=$UIDIR" "hal=$HAL" \
+           "hbm=$HBM_ATTR" "fp=$FP_SYSFS" "touch=$TOUCH_DEV" "rpmb=$RPMB_SG" "sg=$SG_MODE" ;;
+  start) start ;;
+  stop) stop_unit ;;
+  cleanup) cleanup ;;
+  ns) shift; ns "$@" ;;
+  *) echo "usage: wildos-fp-fajita check | paths | prepare | start | stop | cleanup | ns CMD..." >&2
+     exit 2 ;;
+esac

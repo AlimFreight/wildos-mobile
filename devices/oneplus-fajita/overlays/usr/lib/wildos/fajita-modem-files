@@ -1,0 +1,30 @@
+#!/bin/sh
+# Copies the modem's configuration tree (image/modem_pr on the modem
+# partition: the MCFG carrier configs and their digests) to where
+# tqftpserv serves the modem's /readonly/firmware/image/modem_pr requests.
+# droid-juicer takes single files only, so it misses this tree. Without it
+# the modem reads empty digests, loads no MCFG and finds no network.
+# It is OnePlus's firmware, so it stays on the phone, in the data
+# partition's firmware directory (bound over /usr/lib/firmware/updates).
+set -eu
+
+out=/var/lib/wildos/firmware/qcom/sdm845/oneplus6/modem_pr
+[ -s "$out/mcfg/configs/mcfg_sw/mbn_sw.dig" ] && exit 0
+
+# ABL's slot_suffix is cut off the 6T's long command line; the update
+# tools know the slot from vbmeta.device.
+slot=_$(/usr/lib/wildos/update/slot current 2>/dev/null || echo a)
+[ "$slot" = _a ] || [ "$slot" = _b ] || slot=_a
+
+work=$(mktemp -d)
+trap 'umount "$work/m" 2>/dev/null || true; rm -rf "$work"' EXIT
+mkdir -p "$work/m"
+mount -o ro "/dev/disk/by-partlabel/modem$slot" "$work/m"
+cp -r "$work/m/image/modem_pr" "$work/modem_pr"
+# A short copy is worse than none: the modem then trusts empty digests.
+[ -s "$work/modem_pr/mcfg/configs/mcfg_sw/mbn_sw.dig" ]
+
+mkdir -p "$(dirname "$out")"
+rm -rf "$out"
+mv "$work/modem_pr" "$out"
+chmod -R a+rX "$out"

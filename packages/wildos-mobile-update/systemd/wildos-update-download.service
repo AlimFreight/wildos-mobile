@@ -1,0 +1,11 @@
+[Unit]
+Description=Download and install a Wild OS update into the other slot
+# Not ordered after network-online.target: wild-update says when there is
+# no connection, and that target can hold a job back for minutes.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/update/wild-update download
+Slice=wildos-background.slice
+Nice=10
+IOSchedulingClass=idle

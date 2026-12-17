@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "org.wildos.Maps",
+  "name": "Maps",
+  "summary": "OpenStreetMap that works offline and keeps your trips to itself",
+  "categories": ["Maps and travel"],
+  "description": [
+    "The whole map on your phone: download a region once and the map, search and turn by turn directions for driving, walking and cycling all work with no signal.",
+    "Your location, searches, routes and saved places never leave the phone. The only thing Maps downloads is the maps you pick, from OpenStreetMap, drawn by the CoMaps engine.",
+    "It asks for your location the first time you tap Show where I am or ask for directions, and only then."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later AND Apache-2.0",
+  "version": "0.11",
+  "versionCode": 11,
+  "platform": 1,
+  "exec": "bin/wild-maps",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "location", "audio"],
+  "uses": {
+    "network": "To download the maps you choose and check them for updates",
+    "location": "To show where you are and guide you, when you ask",
+    "audio": "To speak directions while you drive, walk or cycle"
+  }
+}

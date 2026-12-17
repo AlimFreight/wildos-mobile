@@ -1,0 +1,34 @@
+wildos-link (0.1.3) trixie; urgency=medium
+
+  * The desktop repo's main at ef5296ec: signal reports and the "screen"
+    feature (the Phone widget's picture of the home screen).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 16:00:00 +0000
+
+wildos-link (0.1.2) trixie; urgency=medium
+
+  * Pairing without a cable: the phone finds a computer in pairing mode by
+    its Bluetooth LE advertisement and dials it over the local network.
+  * With a cable, the phone brings up a USB network to the computer
+    (wildos-link-usb: NCM beside the bridge's consoles, the computer gets
+    10.77.0.2 with no route or DNS) and dials the computer across it.
+  * The firewall lets in the computer's DHCP request on the USB link and
+    paired computers on 1716 from the USB link and private addresses.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 01 Dec 2026 16:00:00 +0000
+
+wildos-link (0.1.1) trixie; urgency=medium
+
+  * The daemon starts on first install: postinst reloads the system bus
+    after adding the wildos-link user, which its bus policy names.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 08:05:00 +0000
+
+wildos-link (0.1.0) trixie; urgency=medium
+
+  * Packaging for the phone link daemon from the desktop repo's
+    packages/wildos-link, as a system service (--type phone) with its
+    own user and system bus policy. Built from a local checkout until
+    it is pinned in upstream.conf.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 18:50:00 +0000

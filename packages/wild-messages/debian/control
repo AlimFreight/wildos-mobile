@@ -1,0 +1,26 @@
+Source: wild-messages
+Section: comm
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-messages
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         libqt6sql6-sqlite,
+         qml6-module-qtquick,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qt6-wayland
+Recommends: modemmanager
+Description: Wild OS Messages
+ Text messages for Wild OS. Conversations are stored on the phone and texts
+ go out only through the modem, via ModemManager. With no modem it says so.

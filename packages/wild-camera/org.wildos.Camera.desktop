@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Comment=Take photos and videos
+Exec=wild-camera
+Icon=org.wildos.Camera
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+X-WildOS-Orientation=portrait

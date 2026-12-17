@@ -1,0 +1,33 @@
+#!/bin/sh
+# What the initramfs needs to set up the data partition on first start and
+# mount the verity-checked system image under it (docs/updates.md).
+set -e
+
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+copy_exec /usr/sbin/veritysetup
+copy_exec /usr/sbin/cryptsetup
+copy_exec /usr/sbin/mke2fs
+copy_exec /usr/sbin/wipefs
+# The root filesystem's check: initramfs-tools' own fsck hook cannot see
+# the data partition's type while the image is built.
+copy_exec /usr/sbin/fsck
+copy_exec /usr/sbin/e2fsck
+copy_exec /usr/sbin/logsave
+ln -sf e2fsck "${DESTDIR}/usr/sbin/fsck.ext4"
+copy_file config /etc/mke2fs.conf /etc/mke2fs.conf
+
+for mod in dm_verity erofs overlay; do
+    manual_add_modules "$mod"
+done
+
+# The disk key's cost, fixed per device at image build.
+if [ -r /usr/lib/wildos/update/data.conf ]; then
+    copy_file config /usr/lib/wildos/update/data.conf /conf/wildos-data.conf
+fi

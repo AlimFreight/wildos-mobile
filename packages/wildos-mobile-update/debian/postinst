@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # The phone updates as one signed image (docs/updates.md): apt never
+    # runs on it. And only wildos-boot-good.service marks a slot good, after
+    # the health check; Mobian's qbootctl.service would mark every start
+    # good, whatever happened.
+    for unit in apt-daily.timer apt-daily-upgrade.timer apt-daily.service \
+                apt-daily-upgrade.service qbootctl.service; do
+        deb-systemd-helper mask "$unit" >/dev/null 2>&1 || true
+    done
+fi
+
+#DEBHELPER#

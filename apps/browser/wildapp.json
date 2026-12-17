@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "org.wildos.Browser",
+  "name": "Browser",
+  "summary": "The web, without the ads and trackers",
+  "categories": ["Internet"],
+  "description": [
+    "Ads and trackers are blocked on every site, with the EasyList and EasyPrivacy lists kept up to date by Wild OS. Sites load over HTTPS only, third-party cookies are refused, and pages see what most phones look like, not yours.",
+    "History and bookmarks stay on this phone. Private tabs leave no history, and their cookies are gone when Browser closes. Browser sends nothing about you to anyone.",
+    "Based on KDE Angelfish and Brave's open source ad blocking engine."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later AND MPL-2.0",
+  "version": "0.2.5",
+  "versionCode": 12,
+  "platform": 1,
+  "exec": "bin/wild-browser",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "audio", "files:downloads", "notifications", "camera", "microphone", "location"],
+  "uses": {
+    "network": "To load web pages, and to fetch filter list updates from Wild OS",
+    "audio": "To play sound and video from websites",
+    "files:downloads": "To save what you download, and to offer those files when a site asks for one",
+    "notifications": "For sites you allow to send notifications; every site starts with them off",
+    "camera": "When a website asks for your camera, Browser asks you first",
+    "microphone": "When a website asks for your microphone, Browser asks you first",
+    "location": "When a website asks where you are, Browser asks you first"
+  }
+}

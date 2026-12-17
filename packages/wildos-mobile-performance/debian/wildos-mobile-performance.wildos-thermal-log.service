@@ -1,0 +1,14 @@
+[Unit]
+Description=Wild OS: what the phone is doing while it is hot
+
+[Service]
+ExecStart=/usr/bin/wildos-thermal-log
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,271 @@
+#!/usr/bin/python3
+"""The pull-down's Camera and Microphone switches, enforced below the apps.
+
+    wild-privacy-guard camera       root (wildos-privacy-camera.service)
+    wild-privacy-guard microphone   the user (wild-privacy-microphone.service)
+    wild-privacy-guard status       what is enforced now
+
+The shell stores the switches in ~/.config/wildos/shell.conf (privacy/camera,
+privacy/microphone; missing means on, as the shell reads them and as Android
+starts). The app sandbox and Wild OS's own apps already ask before using
+either, but an app
+that holds a grant, runs outside the sandbox or talks to PipeWire directly
+did not: these services make the switch hold for every app.
+
+Camera: apps here open the camera's V4L2 nodes themselves (libcamera in
+Camera, an fd from the sandbox broker for Store apps), not through PipeWire.
+udev gives capture nodes to root alone (71-wildos-camera.rules); while the
+switch is on this service hands them to the phone's user. Switching off takes
+them back and stops any app still holding one after a short grace, since an
+open file cannot be revoked. PipeWire's own camera monitor drops a node it
+can no longer open by itself.
+
+Microphone: every capture source is muted inside WirePlumber
+(scripts/wildos/privacy.lua) while the switch is off; this service passes
+the switch to it through the "default" metadata.
+"""
+
+import os
+import pwd
+import signal
+import subprocess
+import sys
+import time
+
+import wildos_shellconf as conf
+
+RUN = "/run/wildos-privacy"
+CAMERA_ENV = os.path.join(RUN, "camera.env")
+SEAT = "/run/systemd/seats/seat0"
+# Processes that may keep a camera node open after the switch goes off. The
+# shell only looks (privacy dots); PipeWire and WirePlumber close it
+# themselves once the node is no longer theirs, and killing them would take
+# the sound with it.
+KEEP = {"wild-shell", "pipewire", "wireplumber"}
+GRACE = 3.0
+MIC_KEY = "wildos.privacy.microphone"
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+def regular_users():
+    return [p for p in pwd.getpwall()
+            if 1000 <= p.pw_uid < 60000 and not p.pw_shell.endswith(("nologin", "false"))]
+
+
+def phone_user():
+    """The person at the phone: the owner of seat0's active session, or
+    the phone's only account before anyone has logged in."""
+    try:
+        with open(SEAT) as f:
+            fields = dict(line.rstrip("\n").split("=", 1) for line in f if "=" in line)
+        uid = fields.get("ACTIVE_UID")
+        if uid:
+            return pwd.getpwuid(int(uid))
+    except (OSError, KeyError, ValueError):
+        pass
+    users = regular_users()
+    return users[0] if len(users) == 1 else None
+
+
+def camera_nodes():
+    """Capture-only V4L2 nodes, the ones the udev rule takes: the same
+    test (ID_V4L_CAPABILITIES from v4l_id) keeps codecs and metadata nodes
+    out."""
+    nodes = []
+    base = "/sys/class/video4linux"
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return nodes
+    for name in names:
+        if not name.startswith("video"):
+            continue
+        try:
+            with open(os.path.join(base, name, "dev")) as f:
+                devno = f.read().strip()
+            with open("/run/udev/data/c" + devno) as f:
+                db = f.read().splitlines()
+        except OSError:
+            continue
+        if "E:ID_V4L_CAPABILITIES=:capture:" in db:
+            nodes.append("/dev/" + name)
+    return nodes
+
+
+def write_atomic(path, text):
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+
+
+def holders(nodes):
+    """{pid: name} of non-root processes with one of the nodes open."""
+    wanted = set()
+    for n in nodes:
+        try:
+            st = os.stat(n)
+            wanted.add(st.st_rdev)
+        except OSError:
+            pass
+    found = {}
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat("/proc/" + pid).st_uid == 0:
+                continue
+            fds = os.listdir("/proc/%s/fd" % pid)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink("/proc/%s/fd/%s" % (pid, fd))
+                if not target.startswith("/dev/"):
+                    continue
+                if os.stat(target).st_rdev in wanted:
+                    with open("/proc/%s/comm" % pid) as f:
+                        found[int(pid)] = f.read().strip()
+                    break
+            except OSError:
+                continue
+    return {pid: name for pid, name in found.items() if name not in KEEP}
+
+
+def apply_camera(user, allowed):
+    owner = user.pw_uid if (user and allowed) else 0
+    write_atomic(CAMERA_ENV, "WILDOS_CAMERA_OWNER=%s\n" % (owner if owner else ""))
+    nodes = camera_nodes()
+    for n in nodes:
+        try:
+            # An ACL left by logind's uaccess from before the rule was in
+            # place would still let the seat's user in.
+            try:
+                os.removexattr(n, "system.posix_acl_access")
+            except OSError:
+                pass
+            os.chown(n, owner, 0)
+            os.chmod(n, 0o600)
+        except OSError as e:
+            log("could not set", n + ":", e)
+    if owner:
+        return
+    deadline = time.monotonic() + GRACE
+    left = holders(nodes)
+    while left and time.monotonic() < deadline:
+        time.sleep(0.25)
+        left = holders(nodes)
+    for pid, name in left.items():
+        try:
+            os.kill(pid, signal.SIGKILL)
+            log("stopped %s (%d): it kept the camera open after the switch went off" % (name, pid))
+        except OSError:
+            pass
+
+
+def run_camera():
+    if os.geteuid() != 0:
+        print("wild-privacy-guard camera: run as root", file=sys.stderr)
+        return 1
+    os.makedirs(RUN, mode=0o755, exist_ok=True)
+    watch = conf.Watch()
+    last = None
+    while True:
+        user = phone_user()
+        path = conf.shell_conf(user.pw_dir) if user else None
+        watch.clear()
+        watch.add(SEAT)
+        if path:
+            watch.add(path)
+        allowed = bool(path) and conf.as_bool(conf.read_ini(path).get("privacy/camera"), True)
+        state = (user.pw_uid if user else None, allowed)
+        if state != last:
+            apply_camera(user, allowed)
+            log("camera %s%s" % ("on" if allowed else "off",
+                                 " for " + user.pw_name if user and allowed else ""))
+            last = state
+        watch.wait()
+
+
+def pw_metadata(*args):
+    return subprocess.run(["pw-metadata", "-n", "default", *args],
+                          capture_output=True, text=True, timeout=10)
+
+
+def set_microphone(value):
+    """Writes the switch and reads it back: pw-metadata says nothing when
+    the metadata is not there yet (WirePlumber still starting)."""
+    for _ in range(60):
+        try:
+            pw_metadata("0", MIC_KEY, value)
+            got = pw_metadata("0", MIC_KEY).stdout
+            if "value:'%s'" % value in got:
+                return True
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def run_microphone():
+    path = conf.shell_conf(os.path.expanduser("~"))
+    watch = conf.Watch()
+    watch.add(path)
+    last = None
+    while True:
+        allowed = conf.as_bool(conf.read_ini(path).get("privacy/microphone"), True)
+        if allowed != last:
+            value = "allowed" if allowed else "blocked"
+            if set_microphone(value):
+                log("microphone", value)
+                last = allowed
+            else:
+                # Without the session manager there is nothing to tell;
+                # the script there treats silence as blocked.
+                log("WirePlumber did not take the microphone switch; trying again")
+                continue
+        watch.wait()
+
+
+def status():
+    nodes = camera_nodes()
+    owners = {}
+    for n in nodes:
+        try:
+            st = os.stat(n)
+            owners[n] = pwd.getpwuid(st.st_uid).pw_name
+        except (OSError, KeyError):
+            owners[n] = "?"
+    print("camera nodes:", ", ".join("%s (%s)" % kv for kv in owners.items()) or "none")
+    try:
+        print("camera.env:", open(CAMERA_ENV).read().strip())
+    except OSError:
+        print("camera.env: missing (cameras are root's only)")
+    if os.geteuid() != 0:
+        try:
+            out = pw_metadata("0", MIC_KEY).stdout
+            value = out.split("value:'", 1)[1].split("'", 1)[0] if "value:'" in out else "unset (blocked)"
+            print("microphone:", value)
+        except (OSError, subprocess.TimeoutExpired):
+            print("microphone: PipeWire not reachable")
+    return 0
+
+
+def main(argv):
+    cmd = argv[0] if argv else ""
+    if cmd == "camera":
+        return run_camera()
+    if cmd == "microphone":
+        return run_microphone()
+    if cmd == "status":
+        return status()
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

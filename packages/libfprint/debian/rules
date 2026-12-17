@@ -1,0 +1,54 @@
+#!/usr/bin/make -f
+
+export DPKG_GENSYMBOLS_CHECK_LEVEL = 2
+
+B = _build
+
+# Debian's options, cut to what the phone needs: the library alone, so no
+# GObject introspection and no API documentation, and no udev rules or hwdb
+# for USB readers (the phone has none).
+CONFIG_ARGS = \
+	-Dudev_hwdb=disabled \
+	-Dudev_rules=disabled \
+	-Ddrivers=all \
+	-Dgtk-examples=false \
+	-Dintrospection=false \
+	-Ddoc=false
+
+include /usr/share/dpkg/architecture.mk
+
+# libfprint runs two programs of its own at build time (the hwdb and
+# metainfo listers), built for the phone; a cross build runs them under
+# qemu-user, which the build container has.
+ifneq ($(DEB_BUILD_ARCH),$(DEB_HOST_ARCH))
+CROSS_ARGS = --cross-file=$(CURDIR)/debian/exe-wrapper.ini
+endif
+
+%:
+	dh $@ --sourcedirectory=src --builddirectory=$(B)
+
+debian/exe-wrapper.ini:
+	command -v qemu-$(DEB_HOST_GNU_CPU) >/dev/null || { echo "cross build needs qemu-$(DEB_HOST_GNU_CPU) (qemu-user)" >&2; exit 1; }
+	printf "[binaries]\nexe_wrapper = ['qemu-$(DEB_HOST_GNU_CPU)']\n" > $@
+
+# The source is fetched fresh for every build (upstream.conf), so the
+# patches are applied here; the stamp keeps a second configure from applying
+# them twice.
+override_dh_auto_configure: $(if $(CROSS_ARGS),debian/exe-wrapper.ini)
+	[ -e src/.wildos-patched ] || { \
+		sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+			patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+		done && touch src/.wildos-patched; }
+	dh_auto_configure -- $(CONFIG_ARGS) $(CROSS_ARGS)
+
+override_dh_auto_test:
+	dh_auto_test -- --timeout-multiplier 5
+
+override_dh_auto_clean:
+	rm -f debian/exe-wrapper.ini
+	dh_auto_clean
+
+# One binary package: install into debian/tmp all the same, so the install
+# list picks the library and not-installed accounts for the rest.
+override_dh_auto_install:
+	dh_auto_install --destdir=debian/tmp

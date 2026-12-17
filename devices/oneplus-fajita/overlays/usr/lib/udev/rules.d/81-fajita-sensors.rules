@@ -1,0 +1,4 @@
+# iio-sensor-proxy 3.9 only takes light and compass from the sensor DSP by
+# default; upstream left accelerometer and proximity off as unproven. The
+# 6T's are needed for rotation and for the screen going off at your ear.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel ssc-proximity"

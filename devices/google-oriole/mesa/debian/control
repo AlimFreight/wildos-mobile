@@ -1,0 +1,130 @@
+Source: mesa
+Section: graphics
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+XSBC-Original-Maintainer: Debian X Strike Force <debian-x@lists.debian.org>
+Standards-Version: 4.7.0
+Build-Depends:
+ debhelper-compat (= 13),
+ glslang-tools,
+ meson (>= 1.4.0),
+ pkgconf,
+ libdrm-dev (>= 2.4.121),
+ libx11-dev,
+ libxxf86vm-dev,
+ libexpat1-dev,
+ libxfixes-dev,
+ libxext-dev,
+ libvulkan-dev,
+ x11proto-dev,
+ linux-libc-dev,
+ libx11-xcb-dev,
+ libxcb-dri2-0-dev,
+ libxcb-glx0-dev,
+ libxcb-xfixes0-dev,
+ libxcb-dri3-dev,
+ libxcb-present-dev,
+ libxcb-randr0-dev,
+ libxcb-shm0-dev,
+ libxcb-sync-dev,
+ libxrandr-dev,
+ libxshmfence-dev,
+ libzstd-dev,
+ python3,
+ python3-mako,
+ python3-ply,
+ python3-pycparser,
+ python3-setuptools,
+ flex,
+ bison,
+ libelf-dev,
+ libwayland-dev,
+ libwayland-egl-backend-dev,
+ llvm-19-dev,
+ wayland-protocols,
+ zlib1g-dev,
+ libglvnd-core-dev,
+Rules-Requires-Root: no
+Homepage: https://mesa3d.org/
+
+Package: libgbm1
+Section: libs
+Architecture: linux-any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ mesa-libgallium (= ${binary:Version}),
+Pre-Depends: ${misc:Pre-Depends}
+Multi-Arch: same
+Description: generic buffer management API -- runtime
+ This package contains the GBM buffer management library.  It provides a
+ mechanism for allocating buffers for graphics rendering tied to Mesa.
+
+Package: libegl-mesa0
+Section: libs
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ libgbm1 (= ${binary:Version}),
+ mesa-libgallium (= ${binary:Version}),
+Provides: libegl-vendor
+Pre-Depends: ${misc:Pre-Depends}
+Multi-Arch: same
+Description: free implementation of the EGL API -- Mesa vendor library
+ This package contains the Mesa vendor library for EGL.
+
+Package: libglx-mesa0
+Section: libs
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ libgl1-mesa-dri,
+ mesa-libgallium (= ${binary:Version}),
+Provides: libglx-vendor
+Breaks:
+ glx-diversions (<< 0.8.4~),
+Pre-Depends: ${misc:Pre-Depends}
+Multi-Arch: same
+Description: free implementation of the OpenGL API -- GLX vendor library
+ This package contains the Mesa vendor library for GLX.
+
+Package: libgl1-mesa-dri
+Section: libs
+Architecture: any
+Pre-Depends: ${misc:Pre-Depends}
+Depends:
+ libgbm1 (= ${binary:Version}),
+ libvulkan1,
+ ${shlibs:Depends},
+ ${misc:Depends}
+Multi-Arch: same
+Description: free implementation of the OpenGL API -- DRI modules
+ The DRI modules for direct rendering.
+
+Package: mesa-libgallium
+Section: libs
+Architecture: linux-any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Pre-Depends: ${misc:Pre-Depends}
+Provides: libglapi-mesa
+Multi-Arch: same
+Description: shared infrastructure for Mesa drivers
+ This package contains libgallium, a private library shared between
+ multiple Mesa drivers.
+
+Package: mesa-vulkan-drivers
+Section: libs
+Architecture: arm64
+Pre-Depends: ${misc:Pre-Depends}
+Depends:
+ libvulkan1,
+ ${shlibs:Depends},
+ ${misc:Depends}
+Provides: vulkan-icd
+Multi-Arch: same
+Description: Mesa Vulkan graphics drivers
+ Vulkan drivers provided by the Mesa project.

@@ -1,0 +1,29 @@
+neard (0.20-3+wildos1) trixie; urgency=medium
+
+  * Wild OS: Debian's neard from sid built for trixie, for the OnePlus 6T's
+    NFC controller (PN553, nxp-nci). neard and neard-tools only, without
+    neard-dev and the Python test scripts.
+  * /etc/neard/main.conf: adapters power on when found, and polling is
+    left to wildos-nfc, which runs it only while the phone is unlocked
+    with the screen on.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 18:00:00 +0000
+
+neard (0.20-3) unstable; urgency=medium
+
+  * d/*: Update my mail address
+
+ -- Manuel Traut <manut@debian.org>  Fri, 03 Jul 2026 08:27:22 -0400
+
+neard (0.20-2) unstable; urgency=medium
+
+  * d/copyright: Add missing copyright holders
+
+ -- Manuel Traut <manut@debian.org>  Mon, 25 May 2026 18:28:41 +0200
+
+neard (0.20-1) unstable; urgency=medium
+
+  * New upstream release. Update to 0.20. (Closes: #1131625)
+  * Reintroduce package to unstable (Closes: #937125)
+
+ -- Manuel Traut <manut@mecka.net>  Wed, 08 Apr 2026 20:20:33 +0200

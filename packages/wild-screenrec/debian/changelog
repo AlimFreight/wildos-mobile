@@ -1,0 +1,7 @@
+wild-screenrec (0.1.0) trixie; urgency=medium
+
+  * First version: screen recording through a GPU buffer, scaled down on
+    the GPU, in place of wf-recorder's copy through shared memory, which
+    cost the compositor 147 ms a frame on the Pixel 6.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 14:40:00 +0000

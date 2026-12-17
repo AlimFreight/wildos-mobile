@@ -1,0 +1,55 @@
+Source: wild-settings
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools,
+               libpam0g-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-settings
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui (>= 0.4.23),
+         accountsservice,
+         bluez,
+         gnome-keyring,
+         modemmanager,
+         umtp-responder,
+         mobile-broadband-provider-info,
+         openssh-client,
+         restic,
+         udisks2,
+         libglib2.0-bin,
+         libqt6sql6-sqlite,
+         network-manager,
+         pkexec,
+         sudo,
+         polkitd,
+         python3,
+         python3-dbus,
+         python3-gi,
+         qml6-module-qtcore,
+         qml6-module-qtquick,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtqml-workerscript,
+         qt6-svg-plugins,
+         upower,
+         wireplumber
+Recommends: feedbackd,
+            geoclue-2.0,
+            rclone,
+            xdg-desktop-portal
+Description: Wild OS Settings
+ The Wild OS Settings app: Wi-Fi and internet, connected devices, apps,
+ notifications, modes, passwords, storage, backup, safety, accessibility,
+ system, sound and vibration,
+ display and text size, wallpaper and style, privacy and security,
+ battery, updates, installed apps, and the first-run welcome. Changes that
+ need root go through a small helper authorised by polkit.

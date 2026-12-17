@@ -1,0 +1,3 @@
+# sudo authenticates through /etc/pam.d/sudo-wildos-fingerprint: a finger
+# first, then the password (wildos-fingerprint).
+Defaults pam_service=sudo-wildos-fingerprint

@@ -1,0 +1,23 @@
+# The OnePlus 6T's fingerprint tree, built once from the phone's own vendor
+# and modem partitions (mounted read-only, in this unit's own mount
+# namespace) and wildos-android11-runtime: OnePlus's files are never in an
+# image. Delete /var/lib/wildos-fp/android to have it built again.
+[Unit]
+Description=Wild OS fingerprint: OnePlus's fingerprint files from this phone's partitions
+Documentation=file:///usr/share/doc/wildos-fingerprint/README.md
+ConditionFirmware=device-tree-compatible(oneplus,fajita)
+ConditionPathExists=!/var/lib/wildos-fp/android
+After=local-fs.target systemd-udevd.service fajita-sensor-files.service
+Before=wildos-fp-fajita-prepare.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos-fp/wildos-fp-fajita-setup
+PrivateMounts=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0022

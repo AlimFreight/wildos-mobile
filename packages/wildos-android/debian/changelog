@@ -1,0 +1,34 @@
+wildos-android (0.1.2) trixie; urgency=medium
+
+  * setup: status, install and remove of Android for the Store, as root
+    through pkexec (org.wildos.android.setup, the active session without
+    a password). install downloads Waydroid's images itself so a stop or a
+    dropped connection carries on where it was, checks them against the
+    hashes Waydroid's channel publishes and runs waydroid init; remove
+    stops Android and deletes its images, its data and every Android app.
+  * get-app: F-Droid or Aurora Store from F-Droid's repository, its index
+    signed by F-Droid's pinned key and every file checked against it,
+    installed into Android with waydroid app install.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 13:02:35 +0000
+
+wildos-android (0.1.1) trixie; urgency=medium
+
+  * Android apps draw with the GPU. The container's own Mesa learns the
+    Pixel 6's Mali-G78 from a patched copy laid over it, made again when
+    Android updates; everything was drawn by the CPU before.
+    /etc/wildos/android-software-render goes back to that.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 12:37:16 +0000
+
+wildos-android (0.1.0) trixie; urgency=medium
+
+  * First version: the container's firewall rules (DHCP and DNS from
+    waydroid0, its traffic out), and before each container start software
+    rendering, phone windows (Waydroid's desktop feature file shadowed),
+    the Pixel's own density, 420, and no boot animation window.
+  * wildos-android.service: Android for the person's session, started when
+    an Android app is opened and stopped as a whole, and a launcher that
+    waits for Android to finish starting before opening the app.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 17:15:30 +0000

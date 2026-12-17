@@ -1,0 +1,8 @@
+[Unit]
+Description=Wild OS shell
+DefaultDependencies=no
+Requisite=gnome-session-initialized.target
+PartOf=gnome-session-initialized.target
+Before=gnome-session-initialized.target
+Requires=org.wildos.Shell.service
+After=org.wildos.Shell.service

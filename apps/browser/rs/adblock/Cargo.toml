@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2020 Jonah Brüchert <jbb@kaidan.im>
+# SPDX-FileCopyrightText: 2026 Wild OS
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+# Adapted from KDE Angelfish's src/rs/adblock. Brave's adblock-rust engine
+# (MPL-2.0) behind a cxx bridge, plus Ed25519 checking for the Wild OS filter
+# list channel.
+[package]
+name = "wild-browser-adblock"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.88"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[build-dependencies]
+cxx-build = "1.0"
+
+[dependencies]
+adblock = { version = "0.13", default-features = false, features = ["full-regex-handling", "embedded-domain-resolver"] }
+cxx = "1.0"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.10"

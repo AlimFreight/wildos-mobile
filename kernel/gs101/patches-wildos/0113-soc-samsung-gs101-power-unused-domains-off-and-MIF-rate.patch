@@ -1,0 +1,193 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] soc: samsung: gs101-power: unused domains off and MIF rate
+
+An idle oriole drew 640 mA from its battery with the screen off, about
+the same asleep as awake, and ran warm. Two of the reasons are things
+Android's vendor kernel does and mainline does not:
+
+- Every power domain the bootloader left on stays on. TPU, BigOcean, G2D,
+  MFC and the camera ISP chain past PDP have no mainline driver; turning
+  them off (one CONFIGURATION bit each, from Google's flexpmu table) took
+  47 mA off.
+- Nothing votes the memory interface, so it stays at 2028 MHz. At 546 MHz
+  with the screen off the phone drew 75 mA less; 421 MHz hung it.
+
+gs101-power switches the domains off at load and gives userspace a
+mif_khz parameter (0 puts the boot rate back) for perfd to drive.
+
+---
+--- a/drivers/soc/samsung/Kconfig
++++ b/drivers/soc/samsung/Kconfig
+@@ -75,4 +75,13 @@
+ config EXYNOS_REGULATOR_COUPLER
+ 	bool "Exynos SoC Regulator Coupler" if COMPILE_TEST
+ 	depends on ARCH_EXYNOS || COMPILE_TEST
++
++config GS101_POWER
++	tristate "Google gs101 idle power"
++	depends on EXYNOS_PMU && COMMON_CLK
++	help
++	  Switches off the gs101 power domains no mainline driver uses and
++	  lets userspace lower the memory interface rate while the screen is
++	  off, as Android's vendor kernel does.
++
+ endif
+--- a/drivers/soc/samsung/Makefile
++++ b/drivers/soc/samsung/Makefile
+@@ -14,3 +14,4 @@
+ obj-$(CONFIG_EXYNOS_REGULATOR_COUPLER) += exynos-regulator-coupler.o
+ 
+ obj-$(CONFIG_SAMSUNG_PM_CHECK)	+= s3c-pm-check.o
++obj-$(CONFIG_GS101_POWER)	+= gs101-power.o
+--- /dev/null
++++ b/drivers/soc/samsung/gs101-power.c
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * gs101 idle power: what Android's vendor kernel does that mainline does not.
++ *
++ * Mainline has no power domains for most gs101 blocks, so every domain the
++ * bootloader left on stays on, with its clocks running. Those nothing here
++ * drives (TPU, BigOcean, G2D, MFC and the camera ISP chain past PDP) are
++ * switched off at load, as Android's exynos-pd does at boot: their off
++ * sequence in Google's flexpmu table is one CONFIGURATION bit. CSIS and PDP
++ * stay on for the camera driver. Measured on an oriole: 47 mA less.
++ *
++ * Nothing votes the memory interface (MIF) either, so it stays at the
++ * bootloader's 2028 MHz. mif_khz lets userspace lower it while the screen is
++ * off (546 MHz: 75 mA less); 0 puts the boot rate back. 421 MHz hung the
++ * phone, so the floor is 546 MHz.
++ */
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/delay.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/regmap.h>
++#include <linux/soc/samsung/exynos-pmu.h>
++#include <dt-bindings/clock/google,gs101-acpm.h>
++
++#define GS101_MIF_FLOOR_KHZ	546000
++
++static const struct { const char *name; u32 cfg; } gs101_unused_pds[] = {
++	{ "g2d", 0x2300 }, { "mfc", 0x2380 }, { "dns", 0x2500 },
++	{ "g3aa", 0x2580 }, { "ipp", 0x2600 }, { "itp", 0x2680 },
++	{ "mcsc", 0x2700 }, { "gdc", 0x2780 }, { "tnr", 0x2800 },
++	{ "bo", 0x2880 }, { "tpu", 0x2900 },
++};
++
++static bool pd_off = true;
++module_param(pd_off, bool, 0444);
++MODULE_PARM_DESC(pd_off, "Switch the unused power domains off at load (default 1)");
++
++static struct clk *mif;
++static unsigned long mif_boot;
++static unsigned int mif_khz;
++static DEFINE_MUTEX(mif_lock);
++
++static int mif_khz_set(const char *val, const struct kernel_param *kp)
++{
++	unsigned int khz;
++	int ret;
++
++	ret = kstrtouint(val, 0, &khz);
++	if (ret)
++		return ret;
++	if (khz && khz < GS101_MIF_FLOOR_KHZ)
++		return -EINVAL;
++	mutex_lock(&mif_lock);
++	if (!mif) {
++		ret = -ENODEV;
++	} else {
++		ret = clk_set_rate(mif, khz ? (unsigned long)khz * 1000 : mif_boot);
++		if (!ret)
++			mif_khz = khz;
++	}
++	mutex_unlock(&mif_lock);
++	return ret;
++}
++
++static const struct kernel_param_ops mif_khz_ops = {
++	.set = mif_khz_set,
++	.get = param_get_uint,
++};
++module_param_cb(mif_khz, &mif_khz_ops, &mif_khz, 0644);
++MODULE_PARM_DESC(mif_khz, "Memory interface rate in kHz, at least 546000; 0 for the boot rate");
++
++/* The ACPM DVFS clock provider, reached through the CSIS node's cam-dvfs. */
++static struct clk *gs101_acpm_clk(u32 id)
++{
++	struct device_node *np = of_find_node_by_name(NULL, "mipi-csis");
++	struct of_phandle_args args;
++	struct clk *clk = NULL;
++	int idx;
++
++	if (!np)
++		return NULL;
++	idx = of_property_match_string(np, "clock-names", "cam-dvfs");
++	if (idx >= 0 && !of_parse_phandle_with_args(np, "clocks", "#clock-cells", idx, &args)) {
++		args.args[0] = id;
++		clk = of_clk_get_from_provider(&args);
++		of_node_put(args.np);
++	}
++	of_node_put(np);
++	return IS_ERR_OR_NULL(clk) ? NULL : clk;
++}
++
++static void gs101_pds_off(void)
++{
++	struct regmap *pmu = exynos_get_pmu_regmap();
++	unsigned int st;
++	int i, t;
++
++	if (IS_ERR(pmu)) {
++		pr_warn("gs101-power: no PMU regmap\n");
++		return;
++	}
++	for (i = 0; i < ARRAY_SIZE(gs101_unused_pds); i++) {
++		u32 cfg = gs101_unused_pds[i].cfg;
++
++		if (regmap_read(pmu, cfg + 4, &st) || !(st & 1))
++			continue;
++		regmap_update_bits(pmu, cfg, 1, 0);
++		for (t = 0; t < 100; t++) {
++			regmap_read(pmu, cfg + 4, &st);
++			if (!(st & 1))
++				break;
++			udelay(10);
++		}
++		if (st & 1)
++			pr_warn("gs101-power: %s did not power off\n", gs101_unused_pds[i].name);
++	}
++	pr_info("gs101-power: unused power domains off\n");
++}
++
++static int __init gs101_power_init(void)
++{
++	if (!of_machine_is_compatible("google,gs101"))
++		return -ENODEV;
++	if (pd_off)
++		gs101_pds_off();
++	mif = gs101_acpm_clk(GS101_CLK_ACPM_DVFS_MIF);
++	if (mif) {
++		mif_boot = clk_get_rate(mif);
++		pr_info("gs101-power: MIF at %lu kHz\n", mif_boot / 1000);
++	} else {
++		pr_warn("gs101-power: no ACPM MIF clock\n");
++	}
++	return 0;
++}
++
++static void __exit gs101_power_exit(void)
++{
++	if (!mif)
++		return;
++	clk_set_rate(mif, mif_boot);
++	clk_put(mif);
++}
++
++module_init(gs101_power_init);
++module_exit(gs101_power_exit);
++MODULE_DESCRIPTION("gs101 idle power: unused power domains off, MIF rate control");
++MODULE_LICENSE("GPL");

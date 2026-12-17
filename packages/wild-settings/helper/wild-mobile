@@ -1,0 +1,563 @@
+#!/usr/bin/python3
+"""Mobile data use and emergency alerts (Settings > Network and internet >
+Mobile network, and Safety and emergency), as a user service so they hold
+whether or not Settings is open.
+
+Data use: the bytes in and out of the mobile data interface (the
+IpInterface of NetworkManager's modem device) are added up for each
+calendar month, from the 1st, into ~/.config/wildos/mobile-data.conf, which
+Settings shows. The interface is read once a minute while mobile data is
+connected, and not at all otherwise. Choices come from
+~/.config/wildos/mobile.conf:
+
+  data/warn, data/warnGb    a notification once the month's use passes it
+  data/limit, data/limitGb  mobile data turned off once it passes it; turned
+                            on again by hand, it stays on for the month,
+                            as on Android
+
+Emergency alerts: the cell broadcast channels of the kinds chosen
+(alerts/on and alerts/extreme, severe, amber, test) are set on the modem
+when it appears, when it comes up, and when the choice changes, since a
+modem does not keep them over a restart. Showing an alert that arrives is
+the shell's (it reads ModemManager's Cbm objects); nothing here shows one.
+
+Open Wi-Fi networks (Settings > Network and internet > Internet > Network
+preferences > Notify about public networks, wifi/notifyOpen in
+shell.conf): every two minutes, while Wi-Fi is on and not connected, the
+last scan NetworkManager made is read; an open network with a good signal
+is mentioned once per start of the phone.
+
+Turn on Wi-Fi automatically (Network preferences, wifi/autoOn in
+shell.conf): while connected to a saved Wi-Fi network, the mobile cell the
+modem is camped on is remembered for it (~/.config/wildos/wifi-places.conf);
+when Wi-Fi is off and the phone is under one of those cells again, Wi-Fi
+is turned on. Nothing scans, and nothing leaves the phone.
+
+Storage manager (Settings > Storage > Storage manager, storage/manager in
+shell.conf, on by default): every six hours, files in the trash for more
+than 30 days are deleted, and when less than a tenth of the storage is
+free, so are apps' caches, which they make again as needed.
+"""
+
+import configparser
+import os
+import shutil
+import time
+
+import dbus
+import dbus.mainloop.glib
+from gi.repository import Gio, GLib
+
+MM = "org.freedesktop.ModemManager1"
+MM_PATH = "/org/freedesktop/ModemManager1"
+MODEM = MM + ".Modem"
+CELL_BROADCAST = MM + ".Modem.CellBroadcast"
+NM = "org.freedesktop.NetworkManager"
+NM_PATH = "/org/freedesktop/NetworkManager"
+PROPS = "org.freedesktop.DBus.Properties"
+OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
+
+NM_DEVICE_MODEM = 8
+NM_DEVICE_ACTIVATED = 100
+MM_MODEM_ENABLED = 6
+GB = 1000 ** 3
+SAMPLE_SECONDS = 60
+
+# 3GPP TS 23.041 message identifiers, which US WEA (CMAS) and EU-Alert
+# share: each kind in English and in the additional language. The highest
+# level (presidential, EU-Alert level 1) cannot be turned off on its own.
+CHANNELS = {
+    "always": [(4370, 4370), (4383, 4383)],
+    "extreme": [(4371, 4372), (4384, 4385)],
+    "severe": [(4373, 4378), (4386, 4391)],
+    "amber": [(4379, 4379), (4392, 4392)],
+    # Required monthly test, exercise and operator defined.
+    "test": [(4380, 4382), (4393, 4395)],
+}
+DEFAULT_KINDS = {"extreme": True, "severe": True, "amber": True, "test": False}
+
+CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "wildos")
+SETTINGS = os.path.join(CONFIG_DIR, "mobile.conf")
+SHELL_SETTINGS = os.path.join(CONFIG_DIR, "shell.conf")
+WIFI_PLACES = os.path.join(CONFIG_DIR, "wifi-places.conf")
+NM_DEVICE_WIFI = 2
+OPEN_WIFI_SECONDS = 120
+STORAGE_SECONDS = 6 * 3600
+TRASH_DAYS = 30
+USAGE = os.path.join(CONFIG_DIR, "mobile-data.conf")
+# Wi-Fi's own count for the month (Settings > Network > Internet > Non-carrier
+# data usage), from the Wi-Fi interfaces' counters every five minutes.
+WIFI_USAGE = os.path.join(CONFIG_DIR, "wifi-data.conf")
+WIFI_SAMPLE_SECONDS = 300
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+def read_ini(path):
+    """{"section/key": "value"} for a QSettings INI file, [General] being
+    the top level. Missing or half written reads as empty: the defaults."""
+    parser = configparser.RawConfigParser(strict=False, interpolation=None)
+    parser.optionxform = str
+    try:
+        parser.read(path, encoding="utf-8")
+    except (configparser.Error, OSError):
+        return {}
+    out = {}
+    for section in parser.sections():
+        for key, value in parser.items(section):
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] == '"':
+                value = value[1:-1]
+            out[key if section == "General" else section + "/" + key] = value
+    return out
+
+
+def as_bool(value, default):
+    if value is None:
+        return default
+    return value.lower() in ("true", "1", "yes", "on")
+
+
+def as_float(value, default):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def boot_id():
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def merge(ranges):
+    out = []
+    for start, end in sorted(ranges):
+        if out and start <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], end))
+        else:
+            out.append((start, end))
+    return out
+
+
+class Mobile:
+    def __init__(self):
+        dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+        self.bus = dbus.SystemBus()
+        self.session = dbus.SessionBus()
+        self.timer = 0
+        self.settings = read_ini(SETTINGS)
+        self.usage = self.read_usage()
+
+        self.bus.add_signal_receiver(self.on_nm_device_state, "StateChanged", NM + ".Device", NM)
+        self.bus.add_signal_receiver(self.on_modems_changed, "InterfacesAdded", OBJECT_MANAGER, MM, MM_PATH)
+        self.bus.add_signal_receiver(self.on_modem_props, "PropertiesChanged", PROPS, MM,
+                                     path_keyword="path")
+        self.bus.add_signal_receiver(self.on_mm_owner, "NameOwnerChanged", "org.freedesktop.DBus",
+                                     "org.freedesktop.DBus", arg0=MM)
+
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        # QSettings saves by writing a new file and renaming it over the
+        # old one, so the folder is watched, not the file.
+        self.monitor = Gio.File.new_for_path(CONFIG_DIR).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        self.monitor.connect("changed", self.on_config_changed)
+
+        self.apply_alerts()
+        self.sample()
+        self.open_wifi_told = set()
+        GLib.timeout_add_seconds(OPEN_WIFI_SECONDS, self.check_open_wifi)
+        self.count_wifi()
+        GLib.timeout_add_seconds(WIFI_SAMPLE_SECONDS, self.count_wifi)
+        GLib.timeout_add_seconds(600, lambda: self.manage_storage() and False)
+        GLib.timeout_add_seconds(STORAGE_SECONDS, self.manage_storage)
+
+    def manage_storage(self):
+        if not as_bool(read_ini(SHELL_SETTINGS).get("storage/manager"), True):
+            return True
+        home = os.path.expanduser("~")
+        trash = os.path.join(home, ".local", "share", "Trash")
+        cutoff = time.time() - TRASH_DAYS * 86400
+        info = os.path.join(trash, "info")
+        for name in os.listdir(info) if os.path.isdir(info) else []:
+            path = os.path.join(info, name)
+            try:
+                if os.path.getmtime(path) >= cutoff:
+                    continue
+                victim = os.path.join(trash, "files", name[:-len(".trashinfo")])
+                if os.path.isdir(victim) and not os.path.islink(victim):
+                    shutil.rmtree(victim, ignore_errors=True)
+                elif os.path.lexists(victim):
+                    os.remove(victim)
+                os.remove(path)
+            except OSError as e:
+                log("storage manager: could not delete", name, e)
+        usage = shutil.disk_usage(home)
+        if usage.free < usage.total / 10:
+            caches = [os.path.join(home, ".cache")]
+            apps = os.path.join(home, ".local", "share", "wildos", "app-data")
+            caches += [os.path.join(apps, a, ".cache") for a in (os.listdir(apps) if os.path.isdir(apps) else [])]
+            for cache in caches:
+                for entry in os.listdir(cache) if os.path.isdir(cache) else []:
+                    path = os.path.join(cache, entry)
+                    if os.path.isdir(path) and not os.path.islink(path):
+                        shutil.rmtree(path, ignore_errors=True)
+                    else:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+            log("storage manager: caches cleared,", usage.free // (1 << 20), "MB were free")
+        return True
+
+    def count_wifi(self):
+        u = read_ini(WIFI_USAGE)
+        month = time.strftime("%Y-%m")
+        total = int(as_float(u.get("wifi/bytes"), 0)) if u.get("wifi/month") == month else 0
+        last = {}
+        for key, value in u.items():
+            if key.startswith("last/"):
+                last[key[5:]] = int(as_float(value, 0))
+        boot = boot_id()
+        same_boot = u.get("wifi/boot") == boot
+        seen = {}
+        for iface in os.listdir("/sys/class/net"):
+            if not os.path.isdir(os.path.join("/sys/class/net", iface, "wireless")):
+                continue
+            now = self.counters(iface)
+            if not now:
+                continue
+            count = now[0] + now[1]
+            before = last.get(iface)
+            # A restart or an interface made again counts from zero.
+            total += count - before if same_boot and before is not None and count >= before else count
+            seen[iface] = count
+        lines = ["[wifi]", f"month={month}", f"bytes={total}", f"boot={boot}", "", "[last]"]
+        lines += [f"{k}={v}" for k, v in seen.items()]
+        try:
+            with open(WIFI_USAGE + ".new", "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            os.replace(WIFI_USAGE + ".new", WIFI_USAGE)
+        except OSError as e:
+            log("could not save Wi-Fi data use:", e)
+        return True
+
+    def current_cell(self):
+        """ "MCC,MNC,LAC,CI" of the serving cell, or "" without one."""
+        try:
+            mm = self.bus.get_object(MM, MM_PATH)
+            for path in mm.GetManagedObjects(dbus_interface=OBJECT_MANAGER):
+                modem = self.bus.get_object(MM, path)
+                loc = dbus.Interface(modem, MODEM + ".Location")
+                # The serving cell is only reported once that source is on.
+                enabled = int(modem.Get(MODEM + ".Location", "Enabled", dbus_interface=PROPS))
+                if not enabled & 1:
+                    loc.Setup(dbus.UInt32(enabled | 1), False)
+                found = loc.GetLocation()
+                # MM_MODEM_LOCATION_SOURCE_3GPP_LAC_CI
+                if dbus.UInt32(1) in found:
+                    return str(found[dbus.UInt32(1)])
+        except dbus.DBusException:
+            pass
+        return ""
+
+    def wifi_places(self):
+        cells = {}
+        for key, value in read_ini(WIFI_PLACES).items():
+            if key.startswith("cells/"):
+                cells[key[6:]] = value
+        return cells
+
+    def auto_wifi(self):
+        if not as_bool(read_ini(SHELL_SETTINGS).get("wifi/autoOn"), False):
+            return
+        cell = self.current_cell()
+        if not cell:
+            return
+        key = cell.replace(",", "-")
+        try:
+            nm = self.bus.get_object(NM, NM_PATH)
+            wifi_on = bool(nm.Get(NM, "WirelessEnabled", dbus_interface=PROPS))
+            if wifi_on:
+                # Connected to a saved network: this cell is near it.
+                for path in nm.Get(NM, "ActiveConnections", dbus_interface=PROPS):
+                    active = self.bus.get_object(NM, path)
+                    if str(active.Get(NM + ".Connection.Active", "Type", dbus_interface=PROPS)) == "802-11-wireless":
+                        places = self.wifi_places()
+                        if key not in places:
+                            parser = configparser.RawConfigParser()
+                            parser.optionxform = str
+                            parser.read(WIFI_PLACES, encoding="utf-8")
+                            if not parser.has_section("cells"):
+                                parser.add_section("cells")
+                            parser.set("cells", key, str(active.Get(NM + ".Connection.Active", "Id", dbus_interface=PROPS)))
+                            with open(WIFI_PLACES, "w", encoding="utf-8") as f:
+                                parser.write(f)
+                        return
+            elif key in self.wifi_places():
+                log("near", self.wifi_places()[key] + ": turning Wi-Fi on")
+                nm.Set(NM, "WirelessEnabled", True, dbus_interface=PROPS)
+        except (dbus.DBusException, OSError) as e:
+            log("could not check for nearby Wi-Fi:", e)
+
+    def check_open_wifi(self):
+        self.auto_wifi()
+        if not as_bool(read_ini(SHELL_SETTINGS).get("wifi/notifyOpen"), False):
+            return True
+        try:
+            nm = self.bus.get_object(NM, NM_PATH)
+            if not bool(nm.Get(NM, "WirelessEnabled", dbus_interface=PROPS)):
+                return True
+            for path in nm.GetDevices(dbus_interface=NM):
+                dev = self.bus.get_object(NM, path)
+                if int(dev.Get(NM + ".Device", "DeviceType", dbus_interface=PROPS)) != NM_DEVICE_WIFI:
+                    continue
+                if int(dev.Get(NM + ".Device", "State", dbus_interface=PROPS)) == NM_DEVICE_ACTIVATED:
+                    return True
+                best = None
+                for ap_path in dev.Get(NM + ".Device.Wireless", "AccessPoints", dbus_interface=PROPS):
+                    ap = self.bus.get_object(NM, ap_path)
+                    props = ap.GetAll(NM + ".AccessPoint", dbus_interface=PROPS)
+                    ssid = bytes(props["Ssid"]).decode("utf-8", "replace")
+                    # No privacy flag and no WPA or RSN: open.
+                    is_open = int(props["Flags"]) & 1 == 0 and int(props["WpaFlags"]) == 0 and int(props["RsnFlags"]) == 0
+                    if is_open and ssid and int(props["Strength"]) >= 50 and ssid not in self.open_wifi_told:
+                        if best is None or int(props["Strength"]) > best[1]:
+                            best = (ssid, int(props["Strength"]))
+                if best:
+                    self.open_wifi_told.add(best[0])
+                    self.notify("Open Wi-Fi network nearby",
+                                f"{best[0]} needs no password. Anyone on it can see what you send that is not encrypted.")
+        except dbus.DBusException as e:
+            log("could not look for open networks:", e.get_dbus_message())
+        return True
+
+    def read_usage(self):
+        u = read_ini(USAGE)
+        return {
+            "month": u.get("data/month", ""),
+            "bytes": int(as_float(u.get("data/bytes"), 0)),
+            "iface": u.get("data/iface", ""),
+            "rx": int(as_float(u.get("data/rx"), 0)),
+            "tx": int(as_float(u.get("data/tx"), 0)),
+            "boot": u.get("data/boot", ""),
+            "warned": as_bool(u.get("data/warned"), False),
+            "limited": as_bool(u.get("data/limited"), False),
+        }
+
+    def write_usage(self):
+        u = self.usage
+        text = ("[data]\n"
+                f"month={u['month']}\n"
+                f"bytes={u['bytes']}\n"
+                f"iface={u['iface']}\n"
+                f"rx={u['rx']}\n"
+                f"tx={u['tx']}\n"
+                f"boot={u['boot']}\n"
+                f"warned={'true' if u['warned'] else 'false'}\n"
+                f"limited={'true' if u['limited'] else 'false'}\n")
+        tmp = USAGE + ".new"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(tmp, USAGE)
+        except OSError as e:
+            log("could not save data use:", e)
+
+    # Data use.
+
+    def mobile_interface(self):
+        """The IP interface of the modem device NetworkManager has connected,
+        or None."""
+        try:
+            nm = self.bus.get_object(NM, NM_PATH)
+            devices = dbus.Interface(nm, NM).GetDevices()
+            for path in devices:
+                props = dbus.Interface(self.bus.get_object(NM, path), PROPS).GetAll(NM + ".Device")
+                if int(props.get("DeviceType", 0)) == NM_DEVICE_MODEM and \
+                        int(props.get("State", 0)) == NM_DEVICE_ACTIVATED:
+                    iface = str(props.get("IpInterface", ""))
+                    if iface:
+                        return iface
+        except dbus.DBusException as e:
+            log("NetworkManager:", e.get_dbus_message())
+        return None
+
+    def counters(self, iface):
+        base = os.path.join("/sys/class/net", iface, "statistics")
+        try:
+            with open(os.path.join(base, "rx_bytes"), encoding="ascii") as f:
+                rx = int(f.read())
+            with open(os.path.join(base, "tx_bytes"), encoding="ascii") as f:
+                tx = int(f.read())
+            return rx, tx
+        except (OSError, ValueError):
+            return None
+
+    def sample(self):
+        u = self.usage
+        month = time.strftime("%Y-%m")
+        changed = False
+        if u["month"] != month:
+            u.update(month=month, bytes=0, warned=False, limited=False)
+            changed = True
+        iface = self.mobile_interface()
+        if iface:
+            now = self.counters(iface)
+            if now:
+                rx, tx = now
+                boot = boot_id()
+                same = iface == u["iface"] and boot == u["boot"] and rx >= u["rx"] and tx >= u["tx"]
+                # A new interface, a restart or counters that went back
+                # (the interface made again) count from zero.
+                delta = (rx - u["rx"]) + (tx - u["tx"]) if same else rx + tx
+                if delta or not same:
+                    u.update(bytes=u["bytes"] + delta, iface=iface, rx=rx, tx=tx, boot=boot)
+                    changed = True
+        if self.check_limits():
+            changed = True
+        if changed:
+            self.write_usage()
+        self.schedule(iface is not None)
+        return False
+
+    def schedule(self, connected):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        if connected:
+            self.timer = GLib.timeout_add_seconds(SAMPLE_SECONDS, self.on_timer)
+
+    def on_timer(self):
+        self.timer = 0
+        self.sample()
+        return False
+
+    def check_limits(self):
+        u = self.usage
+        s = self.settings
+        changed = False
+        warn_at = as_float(s.get("data/warnGb"), 8) * GB
+        limit_at = as_float(s.get("data/limitGb"), 10) * GB
+        warn = as_bool(s.get("data/warn"), True)
+        limit = as_bool(s.get("data/limit"), False)
+        # A warning or limit raised past this month's use counts again.
+        if u["warned"] and u["bytes"] < warn_at:
+            u["warned"] = False
+            changed = True
+        if u["limited"] and u["bytes"] < limit_at:
+            u["limited"] = False
+            changed = True
+        if limit and not u["limited"] and u["bytes"] >= limit_at:
+            u["limited"] = True
+            changed = True
+            self.data_off()
+            self.notify("Mobile data paused",
+                        f"You have used {self.amount(u['bytes'])} this month, your limit. "
+                        "Turn mobile data back on in Settings if you need it.")
+        elif warn and not u["warned"] and u["bytes"] >= warn_at:
+            u["warned"] = True
+            changed = True
+            self.notify("Data warning", f"You have used {self.amount(u['bytes'])} of mobile data this month.")
+        return changed
+
+    @staticmethod
+    def amount(n):
+        if n >= GB:
+            return f"{n / GB:.2f} GB".replace(".00 ", " ")
+        return f"{round(n / 1000 ** 2)} MB"
+
+    def data_off(self):
+        try:
+            nm = self.bus.get_object(NM, NM_PATH)
+            dbus.Interface(nm, PROPS).Set(NM, "WwanEnabled", dbus.Boolean(False))
+            log("data limit reached: mobile data off")
+        except dbus.DBusException as e:
+            log("could not turn mobile data off:", e.get_dbus_message())
+
+    def notify(self, summary, body):
+        try:
+            n = self.session.get_object("org.freedesktop.Notifications", "/org/freedesktop/Notifications")
+            dbus.Interface(n, "org.freedesktop.Notifications").Notify(
+                "Settings", dbus.UInt32(0), "org.wildos.Settings", summary, body, dbus.Array([], signature="s"),
+                {"desktop-entry": "org.wildos.Settings", "urgency": dbus.Byte(1)}, dbus.Int32(-1))
+        except dbus.DBusException as e:
+            log("could not notify:", e.get_dbus_message())
+
+    def on_nm_device_state(self, new, old, reason):
+        # Sampled as a connection comes and goes, so a connection that
+        # drops keeps what it used up to then.
+        if int(new) == NM_DEVICE_ACTIVATED or int(old) == NM_DEVICE_ACTIVATED:
+            GLib.idle_add(self.sample)
+
+    # Emergency alerts.
+
+    def wanted_channels(self):
+        s = self.settings
+        if not as_bool(s.get("alerts/on"), True):
+            return []
+        ranges = list(CHANNELS["always"])
+        for kind, default in DEFAULT_KINDS.items():
+            if as_bool(s.get("alerts/" + kind), default):
+                ranges += CHANNELS[kind]
+        return merge(ranges)
+
+    def apply_alerts(self):
+        try:
+            om = dbus.Interface(self.bus.get_object(MM, MM_PATH), OBJECT_MANAGER)
+            objects = om.GetManagedObjects()
+        except dbus.DBusException:
+            return False
+        wanted = self.wanted_channels()
+        for path, interfaces in objects.items():
+            if CELL_BROADCAST not in interfaces:
+                continue
+            if int(interfaces.get(MODEM, {}).get("State", 0)) < MM_MODEM_ENABLED:
+                continue
+            have = [(int(a), int(b)) for a, b in interfaces[CELL_BROADCAST].get("Channels", [])]
+            if merge(have) == wanted:
+                continue
+            try:
+                cb = dbus.Interface(self.bus.get_object(MM, path), CELL_BROADCAST)
+                cb.SetChannels(dbus.Array([dbus.Struct((dbus.UInt32(a), dbus.UInt32(b))) for a, b in wanted],
+                                          signature="(uu)"))
+                log("alert channels on", path, wanted)
+            except dbus.DBusException as e:
+                log("could not set alert channels:", e.get_dbus_message())
+        return False
+
+    def on_modems_changed(self, *args):
+        GLib.timeout_add_seconds(2, self.apply_alerts)
+
+    def on_modem_props(self, interface, changed, invalidated, path=None):
+        if interface == MODEM and "State" in changed and int(changed["State"]) >= MM_MODEM_ENABLED:
+            GLib.idle_add(self.apply_alerts)
+
+    def on_mm_owner(self, name, old, new):
+        if new:
+            GLib.timeout_add_seconds(5, self.apply_alerts)
+
+    def on_config_changed(self, monitor, file, other, event):
+        names = {file.get_basename(), other.get_basename() if other else None}
+        if "mobile.conf" not in names:
+            return
+        settings = read_ini(SETTINGS)
+        if settings == self.settings:
+            return
+        self.settings = settings
+        self.apply_alerts()
+        if self.check_limits():
+            self.write_usage()
+
+
+def main():
+    Mobile()
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

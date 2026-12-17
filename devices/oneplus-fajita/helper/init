@@ -1,0 +1,99 @@
+#!/bin/busybox sh
+# The install helper (docs/installer.md, "The 6T's second slot"). Booted
+# from RAM with `fastboot boot`; nothing is installed. It makes the other
+# slot's firmware a byte-for-byte copy of the source slot's (the slot the
+# phone was running OxygenOS from, wildos.fwsrc= on the command line), reads
+# both back and compares them, then restarts into fastboot. That restart is
+# the installer's "done": on any failure the helper stays on the screen with
+# its log and never returns to fastboot by itself.
+/bin/busybox --install -s /bin
+export PATH=/bin
+
+mkdir -p /proc /sys /dev /tmp
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+
+say() {
+    echo "<2>wild-helper: $*" > /dev/kmsg
+    echo "wild-helper: $*" > /dev/tty0 2>/dev/null
+}
+fail() {
+    say "STOPPED: $*"
+    say "Nothing on slot $src was changed. Hold Volume up and Power for"
+    say "15 seconds to get back to fastboot, then start the installer again."
+    while :; do sleep 3600; done
+}
+
+# Every A/B firmware partition the bootloader chain and the modem use.
+# boot, system, vendor, odm, dtbo and vbmeta are Android's (or ours) and
+# are written by the installer itself.
+FIRMWARE="abl aop bluetooth cmnlib cmnlib64 devcfg dsp fw_4j1ed fw_4u1ea \
+fw_ufs3 fw_ufs4 fw_ufs5 fw_ufs6 fw_ufs7 fw_ufs8 hyp keymaster LOGO mdtp \
+mdtpsecapp modem qupfw storsec tz xbl xbl_config"
+
+src= project=
+for tok in $(cat /proc/cmdline); do
+    case $tok in
+        wildos.fwsrc=a|wildos.fwsrc=b) src=${tok#wildos.fwsrc=} ;;
+        androidboot.project_name=*) project=${tok#androidboot.project_name=} ;;
+    esac
+done
+[ -n "$src" ] || fail "no source slot given (wildos.fwsrc=a or b)"
+# fastboot calls the OnePlus 6 and 6T both sdm845; their bootloader tells
+# them apart (6T: 18801, the T-Mobile 6T: 18811; the 6 is 17819).
+case $project in
+    18801|18811) ;;
+    *) fail "this is not a OnePlus 6T (project ${project:-unknown})" ;;
+esac
+[ "$src" = a ] && dst=b || dst=a
+say "started in memory, nothing installed"
+
+# Partition names as links, as udev would make them. The UFS LUNs come up a
+# moment after init starts.
+i=0
+while [ $i -lt 30 ]; do
+    grep -qs '^PARTNAME=modem_a$' /sys/class/block/*/uevent && break
+    sleep 1
+    i=$((i + 1))
+done
+mkdir -p /dev/by-name
+for u in /sys/class/block/*/uevent; do
+    n=$(grep '^PARTNAME=' "$u") || continue
+    d=$(grep '^DEVNAME=' "$u")
+    ln -sf "/dev/${d#DEVNAME=}" "/dev/by-name/${n#PARTNAME=}"
+done
+
+say "source slot $src, reading firmware partitions"
+for p in $FIRMWARE; do
+    [ -e "/dev/by-name/${p}_$src" ] || fail "${p}_$src is missing"
+    [ -e "/dev/by-name/${p}_$dst" ] || fail "${p}_$dst is missing"
+    a=$(blockdev --getsize64 "/dev/by-name/${p}_$src")
+    b=$(blockdev --getsize64 "/dev/by-name/${p}_$dst")
+    [ "$a" = "$b" ] || fail "${p}: slot sizes differ ($a, $b)"
+done
+
+copied=0
+for p in $FIRMWARE; do
+    s=$(sha256sum < "/dev/by-name/${p}_$src" | cut -d' ' -f1)
+    d=$(sha256sum < "/dev/by-name/${p}_$dst" | cut -d' ' -f1)
+    [ "$s" = "$d" ] && continue
+    say "copying ${p}_$src to ${p}_$dst"
+    dd if="/dev/by-name/${p}_$src" of="/dev/by-name/${p}_$dst" bs=1M conv=fsync 2>/dev/null \
+        || fail "writing ${p}_$dst failed"
+    copied=$((copied + 1))
+done
+sync
+echo 3 > /proc/sys/vm/drop_caches
+
+say "comparing checksums, $src and $dst"
+for p in $FIRMWARE; do
+    s=$(sha256sum < "/dev/by-name/${p}_$src" | cut -d' ' -f1)
+    d=$(sha256sum < "/dev/by-name/${p}_$dst" | cut -d' ' -f1)
+    [ "$s" = "$d" ] || fail "${p}_$dst does not match ${p}_$src after the copy"
+done
+say "slot $dst matches slot $src ($copied partitions copied)"
+say "returning to fastboot"
+sleep 2
+reboot-to bootloader
+fail "could not restart into fastboot"

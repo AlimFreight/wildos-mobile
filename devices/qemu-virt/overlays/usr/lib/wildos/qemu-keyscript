@@ -1,0 +1,32 @@
+#!/bin/sh
+# QEMU development images only. Shows the real unlock screen, and when the
+# VM was started with a development PIN in fw_cfg (tools/run-qemu.sh does
+# this), answers with it after a few seconds. Touch and keyboard input do not
+# reach the unlock screen inside the QEMU initramfs yet (docs/decisions.md,
+# D21). fw_cfg exists only in a virtual machine, never on a phone.
+
+real="$1"
+pin_file=/sys/firmware/qemu_fw_cfg/by_name/opt/org.wildos.dev-pin/raw
+
+[ -r "$pin_file" ] || modprobe qemu_fw_cfg 2>/dev/null
+
+if [ -r "$pin_file" ]; then
+    "$real" > /dev/null &
+    screen=$!
+    sleep 6
+    kill "$screen" 2>/dev/null
+    wait "$screen" 2>/dev/null
+    # The keyscript runs the screen as a child, which would otherwise outlive
+    # it and keep the display from the compositor.
+    for p in /proc/[0-9]*; do
+        case "$(cat "$p/comm" 2>/dev/null)" in
+            wild-unlock|unl0kr) kill "${p#/proc/}" 2>/dev/null ;;
+        esac
+    done
+    sleep 1
+    plymouth reactivate 2>/dev/null
+    cat "$pin_file"
+    exit 0
+fi
+
+exec "$real"

@@ -1,0 +1,15 @@
+[Unit]
+Description=Wild OS firewall (drop unsolicited inbound traffic)
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/lib/wildos-mobile/wildos.nft
+ExecStop=/usr/sbin/nft delete table inet wildos
+
+[Install]
+WantedBy=sysinit.target

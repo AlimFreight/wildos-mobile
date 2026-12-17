@@ -1,0 +1,22 @@
+From: Manuel Traut <manut@mecka.net>
+Date: Fri, 27 Mar 2026 13:37:38 +0100
+Subject: Makefile.am: Add neard-ui.py to be installed as test
+
+Signed-off-by: Manuel Traut <manut@mecka.net>
+---
+ Makefile.am | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Makefile.am b/Makefile.am
+index 592fb7c..99634fa 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -143,7 +143,7 @@ dist_man_MANS = doc/neard.8 doc/neard.conf.5 doc/nfctool.1
+ test_scripts = test/test-adapter test/test-device \
+ 		test/test-tag test/monitor-near test/bt-handover \
+ 		test/handover-agent test/phdc-simple-manager \
+-		test/neardutils.py
++		test/neardutils.py test/neard-ui.py
+ 
+ if SYSTEMD
+ systemdsystemunitdir = ${SYSTEMD_SYSTEMUNITDIR}

@@ -1,0 +1,130 @@
+wild-keyboard (0.4.10) trixie; urgency=medium
+
+  * Panel titles use the Albert Sans type scale through Theme.weight.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wild-keyboard (0.4.9) trixie; urgency=medium
+
+  * Passwords and PINs stay in the app: for a hidden or sensitive field
+    the input context tells the keyboard the field is empty, and its log
+    gives lengths, never the text. The PIN typed on Settings' confirm
+    sheet was in the journal.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 15:00:00 +0000
+
+wild-keyboard (0.4.8) trixie; urgency=medium
+
+  * The keyboard comes up again when a field is tapped. On touch a Qt Quick
+    field takes focus as the finger lifts, after the input context had
+    already looked for a focused field and found none, so no tap ever
+    asked for the keyboard.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 12:20:00 +0000
+
+wild-keyboard (0.4.7) trixie; urgency=medium
+
+  * Follows Light and Dark from Wallpaper and style, live, with light keys
+    after Gboard's; the accent follows the same way.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 10:30:00 +0000
+
+wild-keyboard (0.4.6) trixie; urgency=medium
+
+  * Key sound (keyboard.conf keySound); the key tick only vibrates.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:33:28 +0000
+
+wild-keyboard (0.4.5) trixie; urgency=medium
+
+  * Key popup can be turned off (keyboard.conf keyPopup).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:09:08 +0000
+
+wild-keyboard (0.4.4) trixie; urgency=medium
+
+  * Follows the accent picked in Wallpaper and style, read each time the
+    keyboard shows. Flat accent fills.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-keyboard (0.4.3) trixie; urgency=medium
+
+  * Key sizes come from the screen's short side, so in landscape the keys
+    keep their height and only get wider.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:30:00 +0000
+
+wild-keyboard (0.4.2) trixie; urgency=medium
+
+  * The keyboard goes when a tap lands on nothing in particular, when the
+    focused window changes or hides, as well as when the field loses focus.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-keyboard (0.4.1) trixie; urgency=medium
+
+  * The state trace shows the tools row wherever suggestions cannot be.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 19:30:00 +0000
+
+wild-keyboard (0.4.0) trixie; urgency=medium
+
+  * Keys follow what the field is for: a number pad for digits, numbers
+    and PINs, a dial pad for phone numbers, "@", "/" and ".com" for
+    addresses; no suggestions, learning or clipboard in password fields.
+  * --fields opens a window of test fields.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 19:00:00 +0000
+
+wild-keyboard (0.3.4) trixie; urgency=medium
+
+  * Rebuilt for the emoji panel.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:30:00 +0000
+
+wild-keyboard (0.3.3) trixie; urgency=medium
+
+  * Emoji split into whole characters.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:20:00 +0000
+
+wild-keyboard (0.3.2) trixie; urgency=medium
+
+  * Emoji in colour.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:10:00 +0000
+
+wild-keyboard (0.3.1) trixie; urgency=medium
+
+  * The state trace reads the tools row from the keyboard state itself.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:00:00 +0000
+
+wild-keyboard (0.3.0) trixie; urgency=medium
+
+  * Conversation board v4: the tools row (settings, clipboard, cursor
+    arrows, suggestions on and off), the emoji key and full stop, and
+    suggestions off until turned on.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:50:00 +0000
+
+wild-keyboard (0.2.1) trixie; urgency=medium
+
+  * The state trace for tests says how much the app has selected.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:40:00 +0000
+
+wild-keyboard (0.2.0) trixie; urgency=medium
+
+  * Swipe along the space bar to move the cursor, swipe left from backspace
+    to pick words to delete, and swipe typing.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:30:00 +0000
+
+wild-keyboard (0.1.0) trixie; urgency=medium
+
+  * First version: the Conversation board's keyboard as the session's input
+    method, with suggestions, autocorrect and accents.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 13:00:00 +0000

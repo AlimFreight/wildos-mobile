@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Get apps
+GenericName=Store
+Comment=Find and install apps made for phones
+Exec=wild-store
+Icon=org.wildos.Store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=store;apps;install;update;flatpak;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait

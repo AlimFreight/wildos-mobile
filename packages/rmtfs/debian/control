@@ -1,0 +1,25 @@
+Source: rmtfs
+Section: net
+Maintainer: DebianOnMobile Maintainers <debian-on-mobile-maintainers@alioth-lists.debian.net>
+Uploaders: Arnaud Ferraris <aferraris@debian.org>
+Standards-Version: 4.7.4
+Build-Depends: debhelper-compat (= 13),
+               debhelper (>= 13.11.6),
+               libqrtr-dev,
+               libudev-dev,
+Homepage: https://github.com/linux-msm/rmtfs
+Vcs-Git: https://salsa.debian.org/DebianOnMobile-team/rmtfs.git
+Vcs-Browser: https://salsa.debian.org/DebianOnMobile-team/rmtfs
+
+Package: rmtfs
+Architecture: amd64 armhf arm64
+Depends: ${misc:Depends},
+         ${shlibs:Depends},
+Description: Qualcomm Remote Filesystem Service implementation
+ This package contains the reference implementation for Qualcomm's Remote
+ Filesystem service.
+ .
+ It allows userspace applications to access the shared memory and internal
+ storage of the remote processors (Wi-Fi, modem, sensors...) found on recent
+ Qualcomm SoCs, using the QMI and QRTR protocols.
+

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# The whole [Daemon] section is written here rather than edited, because
+# plymouth-set-default-theme (which the initramfs hook asks for the theme)
+# only reads the first key after [Daemon]. With DeviceScale above Theme it
+# answered "text", and the 6T's initramfs started with Plymouth's text
+# theme: boot messages on the panel instead of the logo.
+#
+# The theme's frames are rendered for the panel's real pixels, as U-Boot's
+# logo and the shell's BootFinish are. Plymouth doubles everything on a
+# high-DPI panel by itself, which drew the logo bigger and lower than the
+# frames either side of it; scale 1 keeps all three in the same place.
+if [ "$1" = configure ]; then
+    mkdir -p /etc/plymouth
+    cat > /etc/plymouth/plymouthd.conf <<'EOF'
+# Wild OS Mobile (wildos-mobile-branding). Theme must stay the first key:
+# plymouth-set-default-theme reads no further.
+[Daemon]
+Theme=wildos
+DeviceScale=1
+EOF
+fi
+#DEBHELPER#

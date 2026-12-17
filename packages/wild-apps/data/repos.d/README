@@ -1,0 +1,15 @@
+One .conf file per repository (docs/platform.md, "Repositories";
+docs/store-hosting.md for the keys):
+
+  [Repo]
+  Title=Wild OS
+  Url=https://apps.example/
+  Mirrors=https://mirror-one.example/wildos/,https://mirror-two.example/
+  Channel=stable
+  Root=../keys/wildos-root.pub
+  Revocations=../keys/wildos.revocations
+  Official=true
+
+Root= is the offline root key (or several, comma separated, while a new
+root is phased in). Mirrors=, Channel= (default stable) and Revocations=
+are optional. Empty until the Wild OS repository is hosted.

@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+
+PKG = debian/wildos-mobile-update
+
+%:
+	dh $@
+
+# The scripts' modes do not survive every checkout, so they are set here.
+execute_after_dh_fixperms:
+	chmod 0755 $(PKG)/usr/lib/wildos/update/wild-update \
+		$(PKG)/usr/lib/wildos/update/slot \
+		$(PKG)/usr/lib/wildos/update/qcom-gpt \
+		$(PKG)/usr/lib/wildos/update/rauc-backend \
+		$(PKG)/usr/lib/wildos/update/boot-health \
+		$(PKG)/usr/lib/wildos/update/factory-reset \
+		$(PKG)/usr/lib/wildos/update/rauc-service \
+		$(PKG)/usr/lib/wildos/update/pin-sync \
+		$(PKG)/usr/share/initramfs-tools/hooks/wildos-system \
+		$(PKG)/usr/share/initramfs-tools/scripts/init-premount/wildos-data \
+		$(PKG)/usr/share/initramfs-tools/scripts/local-bottom/wildos-system
+
+override_dh_installsystemd:
+	dh_installsystemd --no-start --no-stop-on-upgrade

@@ -1,0 +1,363 @@
+phoc 0.46.0
+-----------
+Released March 2025
+* New protocols: ext-foreign-toplevel-info, alpha-modifier-v1 protocol
+* Add (optional) spinner animation to output shield
+* Unify layer-surface and xdg-surface subsurface and popup handling
+* Check `ID_INPUT_KEYBOARD` to identify hardware keyboards. This
+  allows e.g. flip phones to mark their T9 style keyboard as such.
+* Allow X11 surfaces to use transparency
+* Fix subsurface scaling when rendering to buffer
+* Avoid stale inhibitors when forwarding to gnome-session
+* Another round of fixes, internal cleanups and improvements
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/395
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/398
+* Contributors:
+    * Guido Günther
+    * Sam Day
+    * Sebastian Krzyszkowiak
+
+phoc 0.45.0
+-----------
+Released February 2025
+* Use wlroots 0.18.x API (currently 0.18.2)
+* Support xdg-shell's surface suspend for fully occluded windows
+  (e.g. when screen is locked)
+* Smoothen output mode/scale/transform changes
+* Fix touch point and damage tracking debugging
+* Allow to enable/disable touch point and damage tracking debugging at
+  runtime
+* Allow to tweak logging at runtime
+* Allow for more useful startup logging
+* Lots of internal modernization, cleanup and robustness fixes
+* Improve popup reposition and submit less but more correct damage
+* Backport several fixes and cleanups from our branch tracking
+  wlroots 0.19.x
+* Make `PhocViewChild` and `PhocView` a bit more boring
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phosh/-/issues/1161
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/389
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/383
+* Contributors:
+    * Guido Günther
+
+phoc 0.44.0
+-----------
+Released December 2024
+* Don't crash when foreign-toplevel requests (un)fullscreen
+* Don't forget to notify about unfullscreen when tiling
+* Internal cleanups for wlroots 0.18/0.19 switch
+* Contributors:
+    * Guido Günther
+
+phoc 0.43.0
+-----------
+Released November 2024
+* Fix interaction between predit and pointer
+* Fix flickering text bubbles in e.g. GTK4 text selection
+* Disable direct scan out when we need the shell overlay
+* Fix possible crash with XWayland surfaces
+* Only show cursor when there was mouse movement
+* Support cursor themes
+* More cleanups and fixes
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/381
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/382
+* Contributors:
+    * Evangelos Ribeiro Tzaras
+    * Guido Günther
+    * Sebastian Krzyszkowiak
+
+phoc 0.42.0
+-----------
+Released September 2024
+* Try harder to preserve preedit. This should make the behavior of on
+  screen keyboards that feature text prediction/correction (like
+  e.g. phosh-osk-stub) more predictable.
+* Your usual round of internal cleanups
+* Contributors:
+    * Guido Günther
+
+phoc 0.41.0
+-----------
+Released August 2024
+* Don't crash when idle-inhibit changes frequently
+* Don't accept fling gesture when swiping in a non
+  swipeable direction
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/375
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/380
+* Contributors:
+    * Guido Günther
+
+phoc 0.40.1
+-----------
+Released July 2024
+* Fix crash when OSK changes layers
+* Contributors:
+    * Guido Günther
+
+phoc 0.40.0
+-----------
+Released June 2024
+* Detect fling gesture on layer surfaces
+* Update to wlroots 0.17.3
+* Apply drm panel orientation. This can be disabled via
+  phoc.ini. This might require adjustments to the mount matrix to make sensor
+  orientation match screen orientation.
+* Fix assertions and crashes related to output removal
+* Allow to tweak layer surface stacking
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/284
+    * https://gitlab.gnome.org/World/Phosh/phosh/-/issues/792
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/257
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/155
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/192
+* Contributors:
+    * Guido Günther
+
+phoc 0.39.0
+-----------
+Released May 2024
+* Allow to configure what unidles / unblanks the screen via GM_WAKUP_KEY_* udev
+  attributes
+* Animate always-on-top toggling
+* Fix window cycle order
+* Speed up build by separating generated sources and headers
+* Documentation improvements
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/363
+* Contributors:
+    * Guido Günther
+    * MoonlightWave-12
+    * Sam Day
+
+phoc 0.38.0
+-----------
+Released April 2024
+* Allow views to be always-on-top
+* Allow move-to-corner via keybindings
+* Allow clients to check if there's a hardware keyboard
+* Update to wlroots 0.17.2
+* Fractional scale fixes
+* Bump layer-shell version to 3
+* Make Subsurfaces and Popups GObjects
+* More internal cleanups and fixes
+* Validate more files during build
+* Issues fixed:
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/98
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/364
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/342
+* Contributors:
+    * Guido Günther
+
+phoc 0.37.0
+-----------
+Released March 2024
+* Switch to wlr_render_pass
+* Allow to configure an output's scale-filte rmode
+* Support fractional-scale-v1 protocol
+* More bugfixes, internal restructuring and cleanups
+* Improve output mapping when running nested
+* Issues fixed:
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/344
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/346
+  * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/345
+* Contributors:
+    * Guido Günther
+    * Sergey Lisov
+
+phoc 0.36.0
+-----------
+Released February 2024
+* More internal cleanups and improvements. This time mostly around
+  decoration handling.
+* Improve ci checks
+* Fix some issues found by static analyzers
+* Issues fixed:
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/322
+* Contributors:
+    * Guido Günther
+
+phoc 0.35.0
+-----------
+Released January 2024
+* Make using dtrace probes easy and add some useful tracing scripts
+* Fix more popup and fullscreen related issues
+* Update to wlroots 0.17.1
+* Issues fixed:
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/355
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/356
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/357
+* Contributors:
+    * Guido Günther
+    * Paul Cercueil
+
+phoc 0.34.0~beta1
+-----------------
+Released November 2023
+* Switch to wlroots 0.17.0 prompting lots of internal modernization
+* New protocols:
+  - xwayland-shell-v1 (needed for XWayland only)
+  - security-context-v1 (to limit protocol access for e.g. flatpaks)
+* Dropped protocols:
+  - org_kde_kwin_idle
+* Support wlr_output_config's tests request
+  (wlr-randr --dryrun …)
+* Send dmabuf feedback for fullscreen views
+* Improve and document output configuration via phoc.ini
+* Drag and drop on touchscreen fixes
+* Fix nested phoc with multiple outputs
+* Switch to gmobile 0.0.4
+* Switch to glib 2.74
+* Issues fixed:
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/327
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/328
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/347
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/348
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/349
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/350
+  - https://gitlab.gnome.org/World/Phosh/phoc/-/issues/354
+* Contributors:
+    * Guido Günther
+
+phoc 0.33.0
+-----------
+Released October 2023
+* Add support for ext-idle-notify-v1
+* Issues fixed:
+  https://gitlab.gnome.org/World/Phosh/phoc/-/issues/339
+* Contributors:
+    * Guido Günther
+
+phoc 0.32.0
+-----------
+Released October 2023
+* Fix several (mostly popup related) rendering issues
+* Fix keyboard elevation corner case
+* Handle move window to output above/below keybinding
+* More internal cleanups
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/303
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/334
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/336
+* Contributors:
+    * Guido Günther
+
+phoc 0.31.0
+-----------
+Released September 2023
+* Suggest window state changes when mouse/touch dragging
+* Better support for lid and tablet mode switches
+* Reduce CPU usage on every frame
+* Various damage tracking fixes triggered by the wlroots 0.16.2 switch
+* Better handle xdg-activation tokens
+* Unbreak copy/paste for X11 apps
+* More internal cleanups
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/203
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/309
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/326
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/331
+* Contributors:
+    * Guido Günther
+
+phoc 0.30.0
+-----------
+Released August 2023
+* Switch to wlroots 0.16.2
+* Drop git submodules in favour of meson subprojects
+  Patches are now in subprojects/packagefiles/
+* Switch to xdg-shell 5
+* More internal cleanups
+* Issues fixed:
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/324
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/325
+    * https://gitlab.gnome.org/World/Phosh/phoc/-/issues/272
+* Contributors:
+    * Guido Günther
+    * Sebastian Krzyszkowiak
+
+phoc 0.29.0
+-----------
+Released July 2023
+* Fix cutout rendering in landscape mode
+* Contributors:
+    * Guido Günther
+
+phoc 0.28.0
+-----------
+Released Mai 2023
+* Support layer shell transparency and add protocol bits for this
+* Handle <super> key
+* Properly reveal OSK for fullscreen surfaces too
+* Smooth mapping of new toplevels when not in auto-maximize mode
+* Issues fixed:
+    https://gitlab.gnome.org/World/Phosh/phosh/-/issues/563
+* Contributors:
+    * Alistair Francis
+    * Guido Günther
+    * Newbyte
+    * Sebastian Krzyszkowiak
+
+phoc 0.27.0
+------------
+Released April 2023
+* Let idle-inhibit report the app's id
+* More cleanups around views and xwayland surfaces
+* Several crash fixes when clients misuse protocols
+* End animations at the correct frame
+* Fix fullscreen surfaces with popups
+* Fix fullscreen electron apps
+* Rework settings to make it more flexible for tests
+* Add manpage
+* Issues fixed
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/245
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/299
+* Contributors:
+    * Guido Günther
+    * Sam Hewitt
+
+phoc 0.26.0
+-----------
+Released March 2023
+* Implement input method keyboard grab
+* Fix display not coming up again after fast
+  blank/unblank on some devices like PP and PPP.
+* Forward key releases for grabbed keys to phosh as well
+* Lots of internal rework for consistency and in
+  preparation for upcoming changes
+* Lots of test suite cleanups that allow to pass
+  it under ASAN.
+* Issues fixed
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/143
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/173
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/186
+    https://gitlab.gnome.org/World/Phosh/phoc/-/issues/248
+    https://gitlab.gnome.org/World/Phosh/phosh/-/issues/900
+* Contributors:
+    * Affe Null
+    * Guido Günther
+
+phoc 0.25.0
+-----------
+Released February 2023
+* Allow client to handle the power key
+* Allow to render notches and cutouts
+* Contributors:
+	Guido Günther
+
+phoc 0.24.0
+-----------
+Released January 2023
+* LayerSurface(effects) robustness
+* Contributors:
+	Guido Günther
+
+phoc 0.23.0
+-----------
+Released January 2023
+* Fix pixman renderer
+* Contributors:
+	Guido Günther

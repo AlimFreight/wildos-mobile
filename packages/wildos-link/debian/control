@@ -1,0 +1,26 @@
+Source: wildos-link
+Section: net
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-base-dev-tools,
+               qtkeychain-qt6-dev,
+               libssl-dev (>= 3),
+               libopus-dev,
+               pkgconf
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-link
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends}, dbus, adduser, dnsmasq-base, iproute2
+Description: Wild OS phone link daemon
+ Pairs Wild OS Mobile with a Wild OS PC and keeps them linked: discovery
+ and presence over Bluetooth LE with rotating identifiers, pairing by a
+ six-digit code or a USB trust prompt, and TLS 1.3 between the two
+ devices' pinned keys over the local network or USB. Nothing goes
+ through any other server. Feature modules on the phone (wild-link)
+ talk to it over D-Bus as org.wildos.Link. wildos-link-peer, a stand-in
+ computer for the command line, is included for testing.

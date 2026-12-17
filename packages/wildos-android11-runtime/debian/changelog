@@ -1,0 +1,6 @@
+wildos-android11-runtime (11.0.0+rp1a.200720.009-1) trixie; urgency=medium
+
+  * Android 11's runtime for the OnePlus 6T's fingerprint sandbox, from
+    Google's AOSP GSI aosp_arm64 RP1A.200720.009 (build 6720564).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 20:00:00 +0000

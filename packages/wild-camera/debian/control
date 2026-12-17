@@ -1,0 +1,35 @@
+Source: wild-camera
+Section: graphics
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-multimedia-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools,
+               libzxing-dev,
+               pkgconf,
+               libcamera-dev (>= 0.7.2-1wildos3) [arm64],
+               libavcodec-dev [arm64],
+               libavformat-dev [arm64],
+               libavutil-dev [arm64]
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-camera
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         qml6-module-qtmultimedia,
+         qml6-module-qtquick,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qt6-svg-plugins,
+         qt6-wayland,
+         xdg-user-dirs
+Recommends: wild-photos
+Description: Wild OS Camera
+ The Wild OS camera: photos, video and code scanning. It never saves where
+ a photo was taken. When the phone has no camera it says so.

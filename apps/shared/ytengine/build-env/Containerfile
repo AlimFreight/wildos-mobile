@@ -1,0 +1,41 @@
+# What it takes to build the bundles that carry the YouTube engine (Reel and
+# Encore): the Qt 6.8 the phone has, Qt Multimedia and FFmpeg headers, Debian's
+# Rust toolchain for RustyPipe. Rust stays in this container; nothing of it
+# reaches the phone except the compiled library inside each bundle. Same
+# pinned base as tools/container, so two builds a month apart start from the
+# same bytes.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    CARGO_HOME=/cargo
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      cargo \
+      cmake \
+      curl \
+      dpkg-dev \
+      g++ \
+      git \
+      libssl-dev \
+      make \
+      ninja-build \
+      openssl \
+      pkg-config \
+      python3 \
+      qt6-base-dev \
+      qt6-declarative-dev \
+      qt6-multimedia-dev \
+      qt6-svg-dev \
+      rustc \
+ && rm -rf /var/lib/apt/lists/*
+
+# FFmpeg's headers, for putting a downloaded video's picture and sound in one
+# file. The libraries are on every phone already, under Qt Multimedia.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libavcodec-dev libavformat-dev libavutil-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

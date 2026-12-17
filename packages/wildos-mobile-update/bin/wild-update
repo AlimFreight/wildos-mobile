@@ -1,0 +1,591 @@
+#!/usr/bin/python3
+"""Wild OS system updates on the phone (docs/updates.md).
+
+    wild-update check [--quiet]   fetch and verify the signed update index
+    wild-update check --json      the same, answered as JSON on standard output
+    wild-update apply             download and install the offered update
+                                  (wildos-update-download.service)
+    wild-update download          install the offered update into the other slot
+    wild-update restart           restart into the installed update
+    wild-update night on|off      install overnight on the charger, or not
+    wild-update mobile on|off     let the overnight job download on mobile
+                                  data (or any metered network), or not
+    wild-update night             the overnight job (wildos-update-night.timer)
+    wild-update boot              record what started (wildos-update-state.service)
+    wild-update mark-good         the new system started properly (wildos-boot-good.service)
+    wild-update status            print the state Settings shows
+
+Root only, except status, and check --json and apply: run by the phone's
+user, check --json only reads (nothing is recorded) and apply asks polkit
+(org.wildos.update, no password for the person at the phone) to run itself
+as root. The state Settings reads is
+/run/wildos-update/status.json; what must survive a restart is kept in
+/var/lib/wildos-update on the data partition, as plain JSON, so the system
+before this one can still read it after a rollback.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+LIB = "/usr/lib/wildos/update"
+RUN = "/run/wildos-update"
+VAR = "/var/lib/wildos-update"
+STATUS = os.path.join(RUN, "status.json")
+STATE = os.path.join(VAR, "state.json")
+SETTINGS = os.path.join(VAR, "settings.json")
+INDEX_CACHE = os.path.join(VAR, "index.json")
+
+
+def log(*args):
+    print("wild-update:", *args, flush=True)
+
+
+def read_conf():
+    conf = {"SERVER": "", "KEYRING": "/usr/share/wildos/update/keyring.pem",
+            "RAUC_CONF": "/usr/lib/rauc/system.conf"}
+    files = [os.path.join(LIB, "update.conf")]
+    files += sorted(glob.glob(os.path.join(LIB, "update.conf.d", "*.conf")))
+    files += ["/etc/wildos/update.conf"]
+    for path in files:
+        try:
+            with open(path) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    conf[k.strip()] = " ".join(shlex.split(v))
+        except FileNotFoundError:
+            pass
+    return conf
+
+
+def os_release():
+    out = {}
+    with open("/usr/lib/os-release") as f:
+        for line in f:
+            if "=" in line:
+                k, v = line.rstrip("\n").split("=", 1)
+                out[k] = " ".join(shlex.split(v)) if v else ""
+    return out
+
+
+def compatible(conf):
+    with open(conf["RAUC_CONF"]) as f:
+        for line in f:
+            m = re.match(r"\s*compatible\s*=\s*(\S+)", line)
+            if m:
+                return m.group(1)
+    raise SystemExit("wild-update: no compatible= in " + conf["RAUC_CONF"])
+
+
+def version_key(v):
+    # Numbers compare as numbers and words as words, never one against the
+    # other (an empty or odd version crashed the check with a TypeError).
+    return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"[.\-+~]", v or "")]
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save(path, data, mode=0o600):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def slot_cmd(*args):
+    return subprocess.run([os.path.join(LIB, "slot"), *args], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def slot_info(slot):
+    fields = slot_cmd("info", slot).split()[1:]
+    return {k: int(v) for k, v in (f.split("=") for f in fields)}
+
+
+def slot_version(slot):
+    """The release in a slot nobody recorded (the factory image), read from
+    its system image: a read-only look, so no verity is needed for it."""
+    try:
+        dev = slot_cmd("node", "system_" + slot)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return ""
+    with tempfile.TemporaryDirectory() as mnt:
+        if subprocess.run(["mount", "-t", "erofs", "-o", "ro", dev, mnt], capture_output=True).returncode:
+            return ""
+        try:
+            with open(os.path.join(mnt, "lib", "os-release")) as f:
+                for line in f:
+                    if line.startswith("IMAGE_VERSION="):
+                        return line.split("=", 1)[1].strip().strip('"')
+        except OSError:
+            pass
+        finally:
+            subprocess.run(["umount", mnt], capture_output=True)
+    return ""
+
+
+class Updater:
+    def __init__(self, readonly=False):
+        # Read-only: a check by the phone's user, who may not write the
+        # state, and whose check must not move the replay guard either.
+        self.readonly = readonly
+        self.conf = read_conf()
+        self.rel = os_release()
+        self.version = self.rel.get("IMAGE_VERSION", "")
+        self.state = load(STATE, {})
+        self.settings = load(SETTINGS, {"night": False, "mobile": False})
+        self.status = load(STATUS, {})
+
+    # What Settings shows. Everything is rebuilt from the persistent state
+    # plus what is happening now.
+    def publish(self, **live):
+        if self.readonly:
+            return
+        st = {
+            "installed": {"version": self.version, "name": self.rel.get("PRETTY_NAME", "Wild OS"),
+                          "slot": self.current_slot()},
+            "state": live.get("state", self.state.get("state", "idle")),
+            "checked": self.state.get("checked", 0),
+            "night": bool(self.settings.get("night")),
+            "mobile": bool(self.settings.get("mobile")),
+            "update": self.state.get("offer"),
+            "progress": live.get("progress", 0),
+            "step": live.get("step", ""),
+            "error": live.get("error", self.state.get("error", "")),
+            "result": self.state.get("result"),
+            "previous": self.previous(),
+        }
+        save(STATUS, st, 0o644)
+        os.chmod(RUN, 0o755)
+        self.status = st
+
+    def previous(self):
+        """The version in the other slot, if the bootloader could go back to
+        it: marked successful and not unbootable."""
+        slot = self.current_slot()
+        if not slot:
+            return None
+        other = "b" if slot == "a" else "a"
+        try:
+            info = slot_info(other)
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return None
+        if info.get("successful") != 1 or info.get("unbootable") != 0:
+            return None
+        version = self.state.get("slots", {}).get(other) or slot_version(other)
+        if not version:
+            return None
+        self.state.setdefault("slots", {})[other] = version
+        return {"version": version, "slot": other}
+
+    def current_slot(self):
+        try:
+            return slot_cmd("current")
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return ""
+
+    def keep(self):
+        if not self.readonly:
+            save(STATE, self.state)
+
+    def fetch(self, url, limit=4 << 20):
+        req = urllib.request.Request(url, headers={"User-Agent": "wild-update/1"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("too large: " + url)
+        return data
+
+    def verify(self, data, sig):
+        """The index must be signed by a key the system image trusts."""
+        with tempfile.TemporaryDirectory() as d:
+            dp, sp = os.path.join(d, "index.json"), os.path.join(d, "index.json.p7s")
+            with open(dp, "wb") as f:
+                f.write(data)
+            with open(sp, "wb") as f:
+                f.write(sig)
+            r = subprocess.run(["openssl", "cms", "-verify", "-binary", "-inform", "DER",
+                                "-in", sp, "-content", dp, "-CAfile", self.conf["KEYRING"],
+                                "-purpose", "any", "-out", os.devnull],
+                               capture_output=True, text=True)
+            if r.returncode != 0:
+                raise ValueError("the update index is not signed by Wild OS: " + r.stderr.strip())
+
+    def server(self):
+        base = self.conf["SERVER"].rstrip("/")
+        if not base:
+            try:
+                device = compatible(self.conf).replace("wildos-mobile-", "", 1)
+            except (OSError, SystemExit):
+                device = "DEVICE"
+            raise ValueError("no update server is set (SERVER= in /etc/wildos/update.conf, "
+                             "for example https://HOST/" + device + ")")
+        return base
+
+    def check(self, quiet=False):
+        self.publish(state="checking")
+        try:
+            base = self.server()
+            data = self.fetch(base + "/index.json")
+            sig = self.fetch(base + "/index.json.p7s")
+            self.verify(data, sig)
+            index = json.loads(data)
+            if index.get("format") != 1:
+                raise ValueError("unknown index format")
+            if index.get("compatible") != compatible(self.conf):
+                raise ValueError("the index is for another device")
+            # An index older than one already seen is a replay: someone
+            # holding back a fix by serving yesterday's index.
+            if index.get("issued", 0) < self.state.get("issued", 0):
+                raise ValueError("the update index is older than the last one seen")
+            self.state["issued"] = index.get("issued", 0)
+            if not self.readonly:
+                save(INDEX_CACHE, index)
+            bad = set(self.state.get("bad", []))
+            newer = [r for r in index.get("releases", [])
+                     if version_key(r["version"]) > version_key(self.version) and r["version"] not in bad]
+            offer = None
+            if newer:
+                best = max(newer, key=lambda r: version_key(r["version"]))
+                size = best.get("download", {}).get(self.version, best.get("size", 0))
+                offer = {"version": best["version"], "bundle": best["bundle"],
+                         "size": size, "full_size": best.get("size", 0),
+                         "notes": best.get("notes", []), "published": best.get("published", 0)}
+            pending = self.state.get("pending")
+            if pending and offer and pending["version"] == offer["version"]:
+                state = "ready"
+            elif offer:
+                state = "available"
+            else:
+                state = "idle"
+            self.state.update(offer=offer, state=state, checked=int(time.time()), error="")
+            self.keep()
+            self.publish()
+            if not quiet:
+                log(f"installed {self.version}; " + (f"offered {offer['version']}, "
+                    f"{offer['size']} bytes to download" if offer else "up to date"))
+            return offer
+        except (OSError, ValueError, urllib.error.URLError) as e:
+            if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError):
+                e = ValueError("could not reach the update server: " + str(e.reason))
+            self.state.update(checked=int(time.time()), error=str(e))
+            if self.state.get("state") == "checking":
+                self.state["state"] = "idle"
+            self.keep()
+            self.publish(state=self.state.get("state", "idle"), error=str(e))
+            log("check failed:", e)
+            return None
+
+    def download(self):
+        offer = self.state.get("offer")
+        if not offer:
+            offer = self.check(quiet=True)
+        if not offer:
+            log("nothing to install")
+            return 0
+        if self.state.get("pending", {}).get("version") == offer["version"]:
+            log(offer["version"], "is already installed in the other slot")
+            return 0
+        url = self.server() + "/" + offer["bundle"]
+        self.publish(state="downloading", progress=0, step="Starting")
+        # Streaming installs read the bundle through the kernel's network
+        # block device.
+        subprocess.run(["modprobe", "nbd"], capture_output=True)
+        info = subprocess.run(["rauc", "info", "--output-format=json", url],
+                              capture_output=True, text=True)
+        if info.returncode == 0:
+            meta = json.loads(info.stdout)
+            if meta.get("version") != offer["version"] or meta.get("compatible") != compatible(self.conf):
+                return self.fail("the update bundle is not the one the index offers")
+        else:
+            return self.fail("could not read the update: " + info.stderr.strip().splitlines()[-1:][0]
+                             if info.stderr.strip() else "could not read the update")
+        target = "b" if self.current_slot() == "a" else "a"
+        p = subprocess.Popen(["rauc", "install", url], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        last = ""
+        for line in p.stdout:
+            line = line.rstrip()
+            m = re.match(r"\s*(\d+)%\s+(.*)", line)
+            if m:
+                step = m.group(2)
+                self.publish(state="downloading", progress=int(m.group(1)), step=step)
+            elif line:
+                last = line
+        if p.wait() != 0:
+            return self.fail("the update did not install: " + last)
+        self.state.setdefault("slots", {})[target] = offer["version"]
+        self.state.update(pending={"version": offer["version"], "slot": target,
+                                   "from": self.version, "installed": int(time.time())},
+                          state="ready", error="")
+        self.keep()
+        self.publish()
+        log(f"{offer['version']} is installed in slot {target}; it starts at the next restart")
+        return 0
+
+    def fail(self, msg):
+        self.state.update(state="available" if self.state.get("offer") else "idle", error=msg)
+        self.keep()
+        self.publish()
+        log(msg)
+        return 1
+
+    def boot(self):
+        """At every start: did an update just start, or did it not and the
+        bootloader return to this system?"""
+        pending = self.state.get("pending")
+        slot = self.current_slot()
+        if slot:
+            self.state.setdefault("slots", {})[slot] = self.version
+        if pending:
+            if slot == pending["slot"] and self.version == pending["version"]:
+                self.state["state"] = "starting"
+            else:
+                try:
+                    failed = slot_info(pending["slot"]).get("unbootable") == 1
+                except (subprocess.CalledProcessError, FileNotFoundError):
+                    failed = False
+                if failed:
+                    log(f"{pending['version']} did not start properly; back on {self.version}")
+                    self.state["result"] = {"kind": "rolled-back", "version": pending["version"],
+                                            "back_to": self.version, "when": int(time.time())}
+                    self.state.setdefault("bad", []).append(pending["version"])
+                    self.state.pop("pending", None)
+                    self.state["offer"] = None
+                    self.state["state"] = "idle"
+        if self.state.get("state") in ("checking", "downloading"):
+            self.state["state"] = "available" if self.state.get("offer") else "idle"
+        if self.state.get("offer") and version_key(self.state["offer"]["version"]) <= version_key(self.version):
+            self.state["offer"] = None
+            self.state["state"] = "idle"
+        self.keep()
+        self.publish()
+        return 0
+
+    def mark_good(self):
+        slot = self.current_slot()
+        if not slot:
+            return 0
+        if slot_info(slot).get("successful") == 1:
+            return 0
+        r = subprocess.run(["rauc", "status", "mark-good", "booted"], capture_output=True, text=True)
+        if r.returncode != 0:
+            log("rauc could not mark the slot good:", r.stderr.strip())
+            subprocess.run([os.path.join(LIB, "slot"), "mark-successful", slot], check=True)
+        pending = self.state.pop("pending", None)
+        if pending and pending.get("version") == self.version:
+            self.state["result"] = {"kind": "updated", "version": self.version,
+                                    "from": pending.get("from", ""), "when": int(time.time())}
+        self.state["state"] = "idle"
+        self.state["offer"] = None
+        self.keep()
+        self.publish()
+        log(f"slot {slot} ({self.version}) started properly and is marked good")
+        return 0
+
+    def mobile(self, arg):
+        self.settings["mobile"] = arg == "on"
+        save(SETTINGS, self.settings)
+        self.publish()
+        return 0
+
+    def night(self, arg=None):
+        if arg in ("on", "off"):
+            self.settings["night"] = arg == "on"
+            save(SETTINGS, self.settings)
+            self.publish()
+            return 0
+        if not self.settings.get("night"):
+            return 0
+        if not on_mains():
+            log("not charging; not installing tonight")
+            return 0
+        if self.state.get("state") != "ready":
+            self.check(quiet=True)
+            if self.state.get("state") == "available":
+                # Asked for in Settings, a download goes on any network; on
+                # its own it waits for one that is not metered, unless
+                # Download on mobile data is on.
+                if metered() and not self.settings.get("mobile"):
+                    log("on mobile data; downloading when on Wi-Fi")
+                    return 0
+                if self.download() != 0:
+                    return 1
+        if self.state.get("state") == "ready":
+            if screen_on():
+                log("the phone is in use; trying again later tonight")
+                return 0
+            log("restarting into", self.state["pending"]["version"])
+            subprocess.run(["systemctl", "reboot"])
+        return 0
+
+
+def on_mains():
+    for d in glob.glob("/sys/class/power_supply/*"):
+        try:
+            kind = open(os.path.join(d, "type")).read().strip()
+            if kind in ("Mains", "USB", "USB_PD", "USB_C") and open(os.path.join(d, "online")).read().strip() == "1":
+                return True
+            if kind == "Battery" and open(os.path.join(d, "status")).read().strip() in ("Charging", "Full"):
+                return True
+        except OSError:
+            continue
+    # A phone always has a battery; a machine without one is on mains.
+    return not any(open(os.path.join(d, "type")).read().strip() == "Battery"
+                   for d in glob.glob("/sys/class/power_supply/*"))
+
+
+def metered():
+    """NetworkManager's Metered for the connection in use: yes, or a guess of yes."""
+    out = subprocess.run(["busctl", "get-property", "org.freedesktop.NetworkManager",
+                          "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager", "Metered"],
+                         capture_output=True, text=True).stdout.split()
+    return len(out) == 2 and out[1] in ("1", "3")
+
+
+def screen_on():
+    for f in glob.glob("/run/user/*/wildos/perf-state"):
+        try:
+            if "screen=off" not in open(f).read():
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def check_json(u):
+    """One check, answered on standard output as one JSON object: state
+    (and status, the same) up-to-date, available or error; current and
+    latest version; the notes and size of the offered release; error, in
+    words, when the check failed."""
+    out = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        offer = u.check(quiet=True)
+    finally:
+        sys.stdout = out
+    error = u.state.get("error", "")
+    state = "error" if error else ("available" if offer else "up-to-date")
+    updates = []
+    if offer:
+        updates.append({"version": offer["version"], "size": offer["size"],
+                        "full_size": offer["full_size"], "notes": offer["notes"],
+                        "published": offer["published"]})
+    pending = u.state.get("pending") or {}
+    print(json.dumps({
+        "state": state,
+        "status": state,
+        "current": u.version,
+        "latest": offer["version"] if offer else (None if error else u.version),
+        "notes": offer["notes"] if offer else [],
+        "error": error,
+        "updates": updates,
+        "ready": bool(offer) and pending.get("version") == offer["version"],
+        "checked": u.state.get("checked", int(time.time())),
+    }))
+    return 1 if error else 0
+
+
+def apply():
+    """Download and install the offered release through the system unit, so
+    the download carries on when whatever asked for it closes."""
+    r = subprocess.run(["systemctl", "start", "wildos-update-download.service"])
+    st = load(STATE, {})
+    if st.get("state") == "ready":
+        log(st["pending"]["version"], "is installed; it starts at the next restart")
+        return 0
+    if st.get("error"):
+        print(st["error"], file=sys.stderr)
+        return 1
+    if r.returncode != 0:
+        print("the update did not install", file=sys.stderr)
+        return 1
+    log("nothing to install")
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    cmd = argv[0]
+    if cmd == "status":
+        sys.stdout.write(open(STATUS).read() if os.path.exists(STATUS) else "{}\n")
+        return 0
+    if cmd == "check" and "--json" in argv and os.geteuid() != 0:
+        return check_json(Updater(readonly=True))
+    if cmd == "apply" and os.geteuid() != 0:
+        try:
+            os.execvp("pkexec", ["pkexec", os.path.join(LIB, "wild-update"), "apply"])
+        except OSError as e:
+            print("could not ask for permission to install: " + str(e), file=sys.stderr)
+            return 1
+    if os.geteuid() != 0:
+        print("wild-update: run as root", file=sys.stderr)
+        return 1
+    # Through pkexec the phone's user gets what Settings offers them, not
+    # the start-up steps that decide whether a slot is kept.
+    if os.environ.get("PKEXEC_UID") and cmd not in ("check", "apply", "download", "restart", "night", "mobile"):
+        print("wild-update: " + cmd + " is not for apps", file=sys.stderr)
+        return 1
+    if cmd == "apply":
+        return apply()
+    os.makedirs(RUN, exist_ok=True)
+    lock = open(os.path.join(RUN, "lock"), "w")
+    blocking = cmd not in ("check", "download", "night", "mobile")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+    except BlockingIOError:
+        log("another update job is running")
+        return 0
+    u = Updater()
+    if cmd == "check":
+        if "--json" in argv:
+            return check_json(u)
+        u.check(quiet="--quiet" in argv)
+        return 0
+    if cmd == "download":
+        return u.download()
+    if cmd == "restart":
+        if u.state.get("state") != "ready":
+            log("no update is waiting for a restart")
+            return 1
+        return subprocess.run(["systemctl", "reboot"]).returncode
+    if cmd == "mobile":
+        if len(argv) < 2 or argv[1] not in ("on", "off"):
+            print(__doc__, file=sys.stderr)
+            return 2
+        return u.mobile(argv[1])
+    if cmd == "night":
+        return u.night(argv[1] if len(argv) > 1 else None)
+    if cmd == "boot":
+        return u.boot()
+    if cmd == "mark-good":
+        return u.mark_good()
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

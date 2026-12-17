@@ -1,0 +1,161 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] soc: samsung: gs101 APM firmware log at early boot
+
+Deep suspend on oriole goes down and never comes back, and the watchdog
+reset that follows leaves nothing in the kernel's own logs. The APM
+firmware logs each step of its sleep sequence into a ring in its SRAM,
+which survives the reset, but boot-time DVFS requests fill the 1023
+entries long before a module can read them. Read at early_initcall,
+before cpufreq and devfreq exist, the ring still holds the sleep attempt.
+
+It also prints the firmware's status block, where its sequence runner
+keeps the step it is on, so a sleep that stalled shows which step.
+
+Only with gs101_acpm_early_log on the command line.
+
+---
+--- a/drivers/soc/samsung/Kconfig
++++ b/drivers/soc/samsung/Kconfig
+@@ -84,4 +84,13 @@
+ 	  lets userspace lower the memory interface rate while the screen is
+ 	  off, as Android's vendor kernel does.
+ 
++config GS101_ACPM_EARLY_LOG
++	bool "Google gs101 APM firmware log at early boot"
++	depends on ARCH_EXYNOS
++	help
++	  With gs101_acpm_early_log on the command line, copies the APM
++	  firmware's log ring into the kernel log before boot-time DVFS
++	  overwrites it, so what the firmware said before a watchdog reset
++	  can be read. For bring-up.
++
+ endif
+--- a/drivers/soc/samsung/Makefile
++++ b/drivers/soc/samsung/Makefile
+@@ -15,3 +15,4 @@
+ 
+ obj-$(CONFIG_SAMSUNG_PM_CHECK)	+= s3c-pm-check.o
+ obj-$(CONFIG_GS101_POWER)	+= gs101-power.o
++obj-$(CONFIG_GS101_ACPM_EARLY_LOG) += gs101-acpm-early-log.o
+--- /dev/null
++++ b/drivers/soc/samsung/gs101-acpm-early-log.c
+@@ -0,0 +1,119 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * gs101 APM firmware log, read at early boot.
++ *
++ * The APM firmware keeps a ring of 1023 log entries in its SRAM, and the
++ * SRAM keeps them through a watchdog reset of the application processor.
++ * By the time a module can load, boot-time DVFS requests have filled the
++ * ring, so what the firmware said before the reset (a deep suspend that
++ * never came back, say) is gone. Built in and run at early_initcall, before
++ * cpufreq and devfreq exist, this copies the ring into the kernel log.
++ *
++ * Only with gs101_acpm_early_log on the command line. Entry layout as
++ * Google's acpm_ipc.c acpm_log_print_buff: a 16-byte record whose second
++ * and third words carry the timestamp's high bits and the offset of the
++ * message string in SRAM.
++ */
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/kernel.h>
++#include <linux/minmax.h>
++
++#define APM_SRAM	0x2039000
++#define APM_SRAM_SIZE	0x40000
++#define INITDATA	0xa000	/* struct acpm_framework, module layout */
++
++static bool enabled __initdata;
++
++static int __init enable(char *s)
++{
++	enabled = true;
++	return 1;
++}
++__setup("gs101_acpm_early_log", enable);
++
++static bool __init in_sram(u32 off, u32 len)
++{
++	return off < APM_SRAM_SIZE && len <= APM_SRAM_SIZE - off;
++}
++
++/*
++ * The firmware's status block: 16-byte records of an 8-character name and
++ * two words. Its sequence runner keeps the step it is on in cur_seq1's
++ * second word and writes "END!" there when a sequence finishes, so a sleep
++ * that stalled leaves its step behind.
++ */
++#define STATUS		0x26380
++#define STATUS_SIZE	0x180
++
++static void __init dump_status(void __iomem *sram)
++{
++	u32 off;
++
++	for (off = STATUS; off < STATUS + STATUS_SIZE; off += 16) {
++		char name[9];
++		int k;
++
++		for (k = 0; k < 8; k++) {
++			name[k] = readb(sram + off + 8 + k);
++			if (name[k] < 0x20 || name[k] > 0x7e)
++				name[k] = '.';
++		}
++		name[8] = 0;
++		pr_info("acpm_early: status %05x %s %08x %08x\n", off + 8, name,
++			readl(sram + off + 16), readl(sram + off + 20));
++	}
++}
++
++static int __init acpm_early_log(void)
++{
++	void __iomem *sram;
++	u32 front_off, data, size, len, front, i;
++
++	if (!enabled)
++		return 0;
++	sram = ioremap(APM_SRAM, APM_SRAM_SIZE);
++	if (!sram)
++		return 0;
++	front_off = readl(sram + INITDATA + 56);
++	data = readl(sram + INITDATA + 60);
++	size = readl(sram + INITDATA + 64);
++	len = readl(sram + INITDATA + 68);
++	if (!in_sram(front_off, 4) || size < 16 || size > 64 || !len ||
++	    !in_sram(data, size * len)) {
++		pr_warn("acpm_early: no log ring (front 0x%x, data 0x%x, %u x %u)\n",
++			front_off, data, len, size);
++		goto out;
++	}
++	front = readl(sram + front_off) % len;
++	pr_info("acpm_early: %u entries, oldest first\n", len);
++	for (i = 0; i < len; i++) {
++		void __iomem *e = sram + data + size * ((front + i) % len);
++		u32 head = readl(e), arg0 = readl(e + 4), arg1 = readl(e + 8);
++		u32 arg2 = readl(e + 12), soff = arg1 & 0xffffff;
++		char str[48];
++		int k;
++
++		if (!head && !arg0 && !arg1 && !arg2)
++			continue;
++		if ((head >> 27) & 1 || !in_sram(soff, sizeof(str))) {
++			pr_info("acpm_early: id:%u raw %x %x %x\n",
++				(head >> 28) & 0xf, arg0, arg1, arg2);
++			continue;
++		}
++		for (k = 0; k < sizeof(str) - 1; k++) {
++			str[k] = readb(sram + soff + k);
++			if (!str[k])
++				break;
++		}
++		str[k] = 0;
++		pr_info("acpm_early: t=%llu id:%u %s %x\n",
++			((u64)arg0 << 24) | (head & 0xffffff),
++			(head >> 28) & 0xf, str, arg2);
++	}
++out:
++	dump_status(sram);
++	iounmap(sram);
++	return 0;
++}
++early_initcall(acpm_early_log);

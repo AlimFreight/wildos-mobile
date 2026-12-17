@@ -1,0 +1,27 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-pixel: keep the UDFPS supply on
+
+LDO27M feeds the under-display fingerprint sensor. Linux has no consumer
+for it: the sensor sits on an SPI bus Trusty owns, and the Goodix TA only
+finds it while it is powered. With no consumer the regulator core may
+switch it off once boot settles, and the TA then reads chip id 0x00. The
+stock device tree marks this LDO always-on.
+---
+ arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+@@ -838,6 +838,12 @@
+ 				regulator-name = "avdd_udfps";
+ 				regulator-min-microvolt = <2500000>;
+ 				regulator-max-microvolt = <3300000>;
++				/*
++				 * Nothing in Linux claims this supply: the sensor is
++				 * driven from Trusty, which expects it powered, as the
++				 * stock device tree keeps it.
++				 */
++				regulator-always-on;
+ 			};
+ 
+ 			/*

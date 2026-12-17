@@ -1,0 +1,94 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] pipeline: simple: Hold the sensor to 30 fps with the software ISP
+
+The simple pipeline never sets the sensor frame length, which stays at the
+shortest the mode allows (over 100 fps on the Pixel 6 sensors). The
+software ISP then debayers every frame on the CPU, and its AGC caps the
+exposure at that short frame, so pictures are dark or grainy and the CPU
+runs hot. Set VBLANK for at most 30 fps before the IPA reads the sensor
+control limits.
+---
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index e26f438..df61a66 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <algorithm>
++#include <array>
+ #include <iterator>
+ #include <list>
+ #include <map>
+@@ -1497,6 +1498,52 @@ SimplePipelineHandler::generateConfiguration(Camera *camera, Span<const StreamRo
+ 	return config;
+ }
+ 
++/* The fastest the sensor runs with the software ISP; see configure(). */
++static constexpr unsigned int kMaxFrameRate = 30;
++
++static void limitFrameRate(CameraSensor *sensor, const Size &size)
++{
++	V4L2Subdevice *subdev = sensor->device();
++	const ControlInfoMap &info = subdev->controls();
++	if (info.find(V4L2_CID_VBLANK) == info.end() ||
++	    info.find(V4L2_CID_HBLANK) == info.end() ||
++	    info.find(V4L2_CID_PIXEL_RATE) == info.end())
++		return;
++
++	ControlList current = subdev->getControls(std::array<uint32_t, 3>{
++		V4L2_CID_PIXEL_RATE, V4L2_CID_HBLANK, V4L2_CID_VBLANK });
++	if (current.empty())
++		return;
++
++	const int64_t pixelRate = current.get(V4L2_CID_PIXEL_RATE).get<int64_t>();
++	const int32_t hblank = current.get(V4L2_CID_HBLANK).get<int32_t>();
++	const int32_t vblank = current.get(V4L2_CID_VBLANK).get<int32_t>();
++	const uint64_t lineLength = size.width + hblank;
++	if (pixelRate <= 0 || lineLength == 0)
++		return;
++
++	/* Lines in a frame of 1 / kMaxFrameRate seconds. */
++	const uint64_t frameLines = (pixelRate + lineLength * kMaxFrameRate - 1) /
++				    (lineLength * kMaxFrameRate);
++	const ControlInfo &range = info.find(V4L2_CID_VBLANK)->second;
++	int32_t wanted = std::max<int64_t>(vblank, static_cast<int64_t>(frameLines) - size.height);
++	wanted = std::clamp(wanted, range.min().get<int32_t>(), range.max().get<int32_t>());
++	if (wanted == vblank)
++		return;
++
++	ControlList ctrls(info);
++	ctrls.set(V4L2_CID_VBLANK, wanted);
++	if (subdev->setControls(&ctrls) < 0) {
++		LOG(SimplePipeline, Warning) << "Cannot set the sensor's frame length";
++		return;
++	}
++	/* The exposure limit follows the frame length. */
++	subdev->updateControlInfo();
++	LOG(SimplePipeline, Debug)
++		<< "Sensor frame length " << size.height + wanted
++		<< " lines, at most " << kMaxFrameRate << " fps";
++}
++
+ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ {
+ 	SimpleCameraConfiguration *config =
+@@ -1603,6 +1650,18 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 	if (data->converter_) {
+ 		return data->converter_->configure(inputCfg, outputCfgs);
+ 	} else {
++		/*
++		 * The sensor's frame length is never set here, so it stays at
++		 * the shortest the mode allows: over 100 frames a second on the
++		 * Pixel 6's sensors. The software ISP then works through every
++		 * frame on the CPU, and the AGC, which takes its exposure limit
++		 * from the frame length below, cannot expose longer than about
++		 * 9 ms, so pictures come out dark or grainy. Hold the sensor to
++		 * at most kMaxFrameRate frames a second before the limits are
++		 * read.
++		 */
++		limitFrameRate(data->sensor_.get(), format.size);
++
+ 		ipa::soft::IPAConfigInfo configInfo;
+ 		configInfo.sensorControls = data->sensor_->controls();
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo);

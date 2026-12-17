@@ -1,0 +1,82 @@
+#!/bin/busybox sh
+# Bring-up init for the OnePlus 6T, booted from RAM with `fastboot boot`.
+# It offers a root shell as a USB serial port (VID 1D6B PID 0105) and never
+# writes to the phone's storage. If the gadget cannot come up it restarts
+# into the bootloader after a minute, so the next try needs no buttons;
+# without a host it does the same after WAIT seconds.
+/bin/busybox --install -s /bin
+export PATH=/bin
+WAIT=1800
+
+mkdir -p /proc /sys /dev /tmp /cfg
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+
+log() {
+    echo "<2>wild: $*" > /dev/kmsg
+    echo "wild: $*" > /dev/tty0 2>/dev/null
+}
+give_up() {
+    log "$* - back to the bootloader in 60 s"
+    sleep 60
+    reboot-to bootloader
+}
+log "fajita bring-up init"
+
+# A kernel with the storage and USB drivers as modules: load them, in the
+# order make-ramboot.sh worked out.
+if [ -f /modules.order ]; then
+    while read -r m; do insmod "/lib/modules/$m" 2>/dev/null; done < /modules.order
+    log "loaded $(wc -l < /proc/modules) modules"
+fi
+mount -t configfs none /cfg
+
+# Partition names (PARTNAME in the uevent) as links, as udev would make.
+parts() {
+    mkdir -p /dev/by-name
+    for u in /sys/class/block/*/uevent; do
+        n=$(grep '^PARTNAME=' "$u") || continue
+        d=$(grep '^DEVNAME=' "$u")
+        ln -sf "/dev/${d#DEVNAME=}" "/dev/by-name/${n#PARTNAME=}"
+    done
+}
+
+for i in $(seq 1 30); do
+    [ -n "$(ls /sys/class/udc 2>/dev/null)" ] && break
+    sleep 1
+done
+udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+[ -n "$udc" ] || give_up "no USB device controller"
+
+# A kernel with a built-in legacy gadget (g_ether) has the controller
+# taken already: let it go.
+for drv in /sys/bus/gadget/drivers/*; do
+    for dev in "$drv"/gadget*; do
+        [ -e "$dev" ] && echo "${dev##*/}" > "$drv/unbind" && log "released ${dev##*/} from ${drv##*/}"
+    done
+done
+
+g=/cfg/usb_gadget/g1
+mkdir -p $g/strings/0x409 $g/configs/c.1/strings/0x409 $g/functions/acm.usb0
+echo 0x1d6b > $g/idVendor
+echo 0x0105 > $g/idProduct
+# Interface association class: without it Windows' composite driver fails
+# the ACM pair (Error in Device Manager, no COM port).
+echo 0x0200 > $g/bcdUSB
+echo 0xEF > $g/bDeviceClass
+echo 0x02 > $g/bDeviceSubClass
+echo 0x01 > $g/bDeviceProtocol
+echo wildos > $g/strings/0x409/manufacturer
+echo fajita-bringup > $g/strings/0x409/serialnumber
+echo "fajita bring-up" > $g/strings/0x409/product
+echo serial > $g/configs/c.1/strings/0x409/configuration
+ln -s $g/functions/acm.usb0 $g/configs/c.1/
+echo "$udc" > $g/UDC || give_up "gadget did not bind to $udc"
+log "USB serial up on $udc"
+
+sleep 3
+parts
+(while true; do setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'; sleep 1; done) &
+sleep $WAIT
+reboot-to bootloader

@@ -1,0 +1,151 @@
+wildos-mobile-update (0.1.16) trixie; urgency=medium
+
+  * Pixel 6: the initramfs reads the slot from devinfo when the command
+    line names none, and drops the library cache the other slot's system
+    built, so a new system never starts with the last one's.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 09:30:00 +0000
+
+wildos-mobile-update (0.1.15) trixie; urgency=medium
+
+  * Pixel 6: a slot switch also moves the UFS boot LUN on a mainline
+    kernel, through the UFS query (qcom-gpt boot-lun), so updates can
+    change slot from Linux.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 10:59:21 +0000
+
+wildos-mobile-update (0.1.14) trixie; urgency=medium
+
+  * wild-update check no longer crashes when the running system's version
+    is missing or odd: versions compare number by number and word by word,
+    and an unknown version is offered nothing.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 17:15:00 +0000
+
+wildos-mobile-update (0.1.13) trixie; urgency=medium
+
+  * qcom-gpt set-active also enables the slot's UFS boot LUN (bBootLunEn
+    through /dev/bsg/ufs-bsg0), as ABL does, and refuses to change slot
+    unless both copies of xbl and xbl_config are the same. ABL stopped in
+    fastboot after an update to B that left the boot LUN on A.
+  * A slot marked good gets a full count of tries again (seven), as
+    Android's boot control gives it.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 15:00:00 +0000
+
+wildos-mobile-update (0.1.12) trixie; urgency=medium
+
+  * Firmware copied off the phone (droid-juicer) is kept on the data
+    partition: the initramfs binds /var/lib/wildos/firmware over
+    /usr/lib/firmware/updates, and lets droid-juicer copy it again when it
+    is missing. An update no longer leaves the GPU without its zap shader.
+  * boot-health's deadline counts from when the system took over from the
+    initramfs, not from power on, so a PIN screen left waiting does not
+    fail a new slot.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 13:40:00 +0000
+
+wildos-mobile-update (0.1.11) trixie; urgency=medium
+
+  * Slot changes on Qualcomm phones swap every A/B partition's type GUID
+    along with the boot bits, as the bootloader does (qcom-gpt, slot
+    backend "qcom"). Bits alone left the OnePlus 6T unable to start either
+    slot. The tables are edited in place, backup copy first, so a write cut
+    short leaves a whole table to fall back to.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 10:30:00 +0000
+
+wildos-mobile-update (0.1.10) trixie; urgency=medium
+
+  * Download on mobile data: the overnight job waits for a network that is
+    not metered unless it is on.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wildos-mobile-update (0.1.9) trixie; urgency=medium
+
+  * The started slot comes from the bootloader's vbmeta.device when its
+    slot suffix is missing. The 6T's bootloader appends more than the
+    kernel keeps and the suffix is cut off: RAUC would not start, and the
+    initramfs guessed slot a, which fails every update into slot b.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 13:55:00 +0000
+
+wildos-mobile-update (0.1.8) trixie; urgency=medium
+
+  * First start reads the new data header back with the PIN and writes it
+    again if it does not open, instead of restarting into a phone whose PIN
+    is never right (the OnePlus 6T's storage dropped a write under 6.12).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 04 Dec 2026 16:30:00 +0000
+
+wildos-mobile-update (0.1.7) trixie; urgency=medium
+
+  * pin-sync gives the shell no start-unlocked token when the chip opened
+    the data partition (/run/wildos/disk-sealed): nobody typed a PIN, so
+    the lock screen PIN is the first unlock, as on Android.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 10:30:00 +0000
+
+wildos-mobile-update (0.1.6) trixie; urgency=medium
+
+  * wild-update check --json: one check answered as JSON (state, current,
+    latest, notes, error). Run by the phone's user it only reads, and
+    records nothing.
+  * wild-update apply: installs the offered update through
+    wildos-update-download.service; the phone's user gets there through
+    polkit (org.wildos.update) without a password.
+  * wild-update is in /usr/bin too.
+  * A check with no update server set, or no connection, says which.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:45:00 +0000
+
+wildos-mobile-update (0.1.5) trixie; urgency=medium
+
+  * The token that lets the session after the disk unlock start unlocked
+    is root's (/run/wildos/start-unlocked, 0644 in a root-only directory)
+    instead of the user's: a program running as the user could create the
+    old one and restart the shell to skip the lock screen. wild-shell's
+    boot hand-over deletes it once the first shell is on screen.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:00:00 +0000
+
+wildos-mobile-update (0.1.4) trixie; urgency=medium
+
+  * One PIN: the PIN chosen on first start becomes the account password
+    too, and the session after the disk unlock starts unlocked, once per
+    start (wildos-pin-sync).
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 20:10:00 +0000
+
+wildos-mobile-update (0.1.3) trixie; urgency=medium
+
+  * The status names the previous version (the other slot), when the
+    bootloader can still go back to it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:10:00 +0000
+
+wildos-mobile-update (0.1.2) trixie; urgency=medium
+
+  * slot set-active writes the slot asked for (a shell variable was
+    reused), and the initramfs has logsave for the data partition check.
+  * Checks and downloads do not wait for network-online.target.
+  * RAUC's slot changes are logged.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:00:00 +0000
+
+wildos-mobile-update (0.1.1) trixie; urgency=medium
+
+  * RAUC is told the running slot from the bootloader's slot suffix.
+  * The initramfs checks the data partition before mounting it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:30:00 +0000
+
+wildos-mobile-update (0.1.0) trixie; urgency=medium
+
+  * First version: whole-system updates. A read-only, verity-checked system
+    image in two slots, the user's data on the encrypted data partition,
+    signed update bundles through RAUC with block-level downloads, boot
+    counting with a health check, and the update state Settings shows.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000

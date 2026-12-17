@@ -1,0 +1,60 @@
+#!/bin/sh
+# Starts the Wild OS session: Phoc as the compositor, gnome-session for the
+# settings daemons, and wild-shell as the shell. Modelled on phosh-session.
+
+PHOC_INI=/usr/share/wild-shell/phoc.ini
+if [ -f /etc/phosh/phoc.ini ]; then
+    PHOC_INI=/etc/phosh/phoc.ini
+fi
+
+# Device-specific settings for the compositor (virtual machines set a few).
+if [ -r /etc/wild-session.env ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . /etc/wild-session.env
+    set +a
+fi
+
+# The user's environment.d (the language Settings picks is written there)
+# only reaches systemd user units by itself; this session is started
+# outside them. The generator prints KEY=value lines, unquoted, so each is
+# exported whole rather than evaluated: a value with a space stays one.
+envgen=/usr/lib/systemd/user-environment-generators/30-systemd-environment-d-generator
+if [ -x "$envgen" ]; then
+    envlines=$("$envgen" 2>/dev/null)
+    while IFS= read -r line; do
+        case "$line" in
+            [A-Za-z_]*=*) export "$line" ;;
+        esac
+    done <<EOF_ENV
+$envlines
+EOF_ENV
+fi
+
+# feedbackd finds a named theme only in the user's own config, so the
+# shell's haptics theme is linked there; it follows package updates.
+fbd_themes="${XDG_CONFIG_HOME:-$HOME/.config}/feedbackd/themes"
+if [ -r /usr/share/wild-shell/feedbackd/wildos.json ] && [ ! -e "$fbd_themes/wildos.json" ]; then
+    mkdir -p "$fbd_themes"
+    ln -sf /usr/share/wild-shell/feedbackd/wildos.json "$fbd_themes/wildos.json"
+fi
+
+[ -n "$WLR_BACKENDS" ] || WLR_BACKENDS=drm,libinput
+export WLR_BACKENDS
+export XDG_CURRENT_DESKTOP=Wild:Phosh:GNOME
+
+# WILD_COMPOSITOR=wild (in /etc/wild-session.env) runs Wild OS's own
+# compositor, a Phoc fork with the shell's window controls, in place of Phoc.
+# It takes the same options and phoc.ini.
+COMPOSITOR=/usr/bin/phoc
+if [ "$WILD_COMPOSITOR" = wild ] && [ -x /usr/bin/wild-compositor ]; then
+    COMPOSITOR=/usr/bin/wild-compositor
+    # Its first frames show the frame the boot splash ended on, until the
+    # shell's start-up window is up, instead of black (wildos-mobile-branding).
+    if [ -d /usr/share/wildos/boot ]; then
+        export WILD_COMPOSITOR_BOOT_IMAGE_DIR=/usr/share/wildos/boot
+    fi
+fi
+
+exec systemd-cat -t phoc "$COMPOSITOR" -S -C "$PHOC_INI" \
+    -E "bash -lc 'exec gnome-session --disable-acceleration-check --session=wild'"

@@ -1,0 +1,188 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] drm/panel: s6e3fc3: local HBM for the fingerprint sensor
+
+The Pixel 6's fingerprint sensor sits under the panel and images the
+finger by the light of a bright circle the panel draws over it (local
+HBM). Add a local_hbm sysfs switch on the panel device that sets the
+circle position and the panel's own LHBM gamma on first use, then sets
+or clears bit 0x10 of WRCTRLD, all as Google's downstream driver does.
+The fingerprint service turns it on for the length of a capture.
+---
+ drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c | 124 +++++++++++++++++++++++++++-
+ 1 file changed, 123 insertions(+), 1 deletion(-)
+
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc3.c
+@@ -39,6 +39,8 @@
+ 
+ #define S6E3FC3_WRCTRLD_BCTRL		0x20
+ #define S6E3FC3_WRCTRLD_HBM		0xc0
++#define S6E3FC3_WRCTRLD_LOCAL_HBM	0x10
++#define S6E3FC3_LHBM_GAMMA_LEN		5
+ #define S6E3FC3_BRIGHTNESS_MIN		4
+ #define S6E3FC3_BRIGHTNESS_DEFAULT	3000
+ #define S6E3FC3_BRIGHTNESS_HBM		2048
+@@ -50,7 +52,11 @@
+ 	struct mipi_dsi_device *dsi;
+ 	struct drm_connector *connector;
+ 	struct delayed_work bl_work;
++	struct mutex lhbm_lock;
+ 	bool hbm;
++	bool lhbm;
++	bool lhbm_ready;
++	u8 lhbm_gamma[1 + S6E3FC3_LHBM_GAMMA_LEN];
+ };
+ 
+ static inline struct s6e3fc3 *to_s6e3fc3(struct drm_panel *panel)
+@@ -117,7 +123,8 @@
+ 
+ static int s6e3fc3_write_wrctrld(struct s6e3fc3 *ctx, bool hbm)
+ {
+-	u8 val = S6E3FC3_WRCTRLD_BCTRL | (hbm ? S6E3FC3_WRCTRLD_HBM : 0);
++	u8 val = S6E3FC3_WRCTRLD_BCTRL | (hbm ? S6E3FC3_WRCTRLD_HBM : 0) |
++		 (ctx->lhbm ? S6E3FC3_WRCTRLD_LOCAL_HBM : 0);
+ 	ssize_t ret;
+ 
+ 	ret = mipi_dsi_dcs_write(ctx->dsi, MIPI_DCS_WRITE_CONTROL_DISPLAY,
+@@ -206,6 +213,111 @@
+ 	mipi_dsi_dcs_set_display_brightness_large(ctx->dsi, level);
+ }
+ 
++static const u8 s6e3fc3_key_on_f0[] = { 0xf0, 0x5a, 0x5a };
++static const u8 s6e3fc3_key_off_f0[] = { 0xf0, 0xa5, 0xa5 };
++static const u8 s6e3fc3_key_on_f1[] = { 0xf1, 0x5a, 0x5a };
++static const u8 s6e3fc3_key_off_f1[] = { 0xf1, 0xa5, 0xa5 };
++/* Global parameter offsets switch the F2 register between 10 and 8 bit. */
++static const u8 s6e3fc3_gp_f2_10bit[] = { 0xb0, 0x28, 0xf2 };
++static const u8 s6e3fc3_f2_10bit[] = { 0xf2, 0xcc };
++static const u8 s6e3fc3_gp_f2_8bit[] = { 0xb0, 0x00, 0x28, 0xf2 };
++static const u8 s6e3fc3_f2_8bit[] = { 0xf2, 0xc4 };
++
++#define S6E3FC3_SEQ(ctx, seq) 	mipi_dsi_dcs_write_buffer((ctx)->dsi, seq, sizeof(seq))
++
++/*
++ * Local HBM lights a bright circle over the optical fingerprint sensor.
++ * The sequences are Google's (panel-samsung-s6e3fc3.c in google-modules/
++ * display, android13-gs-raviole-5.15): the circle sits at x 540, y 1769
++ * with the sensor's radius, and its brightness comes from a per-panel
++ * gamma the panel reports in 0xD8 and wants written back at 0x65. The
++ * bootloader's init sequence does not set either, so do it on first use.
++ */
++static int s6e3fc3_lhbm_setup(struct s6e3fc3 *ctx)
++{
++	static const u8 gp_circle[] = { 0xb0, 0x01, 0x34, 0x68 };
++	static const u8 circle[] = { 0x68, 0x21, 0xc6, 0xe9 };
++	static const u8 gp_gamma_read[] = { 0xb0, 0x00, 0x22, 0xd8 };
++	static const u8 gp_gamma_write[] = { 0xb0, 0x03, 0xcd, 0x65 };
++	ssize_t ret;
++
++	S6E3FC3_SEQ(ctx, s6e3fc3_key_on_f0);
++	S6E3FC3_SEQ(ctx, s6e3fc3_key_on_f1);
++	S6E3FC3_SEQ(ctx, s6e3fc3_gp_f2_10bit);
++	S6E3FC3_SEQ(ctx, s6e3fc3_f2_10bit);
++	S6E3FC3_SEQ(ctx, gp_circle);
++	S6E3FC3_SEQ(ctx, circle);
++	S6E3FC3_SEQ(ctx, gp_gamma_read);
++	mipi_dsi_set_maximum_return_packet_size(ctx->dsi, S6E3FC3_LHBM_GAMMA_LEN);
++	ret = mipi_dsi_dcs_read(ctx->dsi, 0xd8, ctx->lhbm_gamma + 1,
++				S6E3FC3_LHBM_GAMMA_LEN);
++	if (ret == S6E3FC3_LHBM_GAMMA_LEN) {
++		ctx->lhbm_gamma[0] = 0x65;
++		S6E3FC3_SEQ(ctx, gp_gamma_write);
++		mipi_dsi_dcs_write_buffer(ctx->dsi, ctx->lhbm_gamma,
++					  sizeof(ctx->lhbm_gamma));
++	}
++	S6E3FC3_SEQ(ctx, s6e3fc3_gp_f2_8bit);
++	S6E3FC3_SEQ(ctx, s6e3fc3_f2_8bit);
++	S6E3FC3_SEQ(ctx, s6e3fc3_key_off_f1);
++	S6E3FC3_SEQ(ctx, s6e3fc3_key_off_f0);
++
++	/*
++	 * Without the read (a DSI host that cannot read back), the circle
++	 * still lights at the panel's default local HBM gamma: dimmer or
++	 * brighter than this panel's calibration, but usable for capture.
++	 */
++	if (ret != S6E3FC3_LHBM_GAMMA_LEN)
++		dev_warn(&ctx->dsi->dev,
++			 "LHBM gamma not read (%zd), using the panel default\n", ret);
++	ctx->lhbm_ready = true;
++	return 0;
++}
++
++static ssize_t local_hbm_show(struct device *dev,
++			      struct device_attribute *attr, char *buf)
++{
++	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", ctx->lhbm);
++}
++
++static ssize_t local_hbm_store(struct device *dev,
++			       struct device_attribute *attr,
++			       const char *buf, size_t count)
++{
++	struct s6e3fc3 *ctx = dev_get_drvdata(dev);
++	bool on;
++	int ret;
++
++	ret = kstrtobool(buf, &on);
++	if (ret)
++		return ret;
++
++	mutex_lock(&ctx->lhbm_lock);
++	if (!ctx->panel.prepared) {
++		ret = -EBUSY;
++		goto out;
++	}
++	if (on && !ctx->lhbm_ready) {
++		ret = s6e3fc3_lhbm_setup(ctx);
++		if (ret)
++			goto out;
++	}
++	ctx->lhbm = on;
++	ret = s6e3fc3_write_wrctrld(ctx, ctx->hbm);
++out:
++	mutex_unlock(&ctx->lhbm_lock);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(local_hbm);
++
++static struct attribute *s6e3fc3_attrs[] = {
++	&dev_attr_local_hbm.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(s6e3fc3);
++
+ static int s6e3fc3_enable(struct drm_panel *panel)
+ {
+ 	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+@@ -229,6 +341,10 @@
+ 	struct s6e3fc3 *ctx = to_s6e3fc3(panel);
+ 
+ 	cancel_delayed_work_sync(&ctx->bl_work);
++	mutex_lock(&ctx->lhbm_lock);
++	ctx->lhbm = false;
++	ctx->lhbm_ready = false;
++	mutex_unlock(&ctx->lhbm_lock);
+ 	return 0;
+ }
+ 
+@@ -293,6 +409,10 @@
+ 	if (ret)
+ 		return ret;
+ 
++	ret = devm_mutex_init(dev, &ctx->lhbm_lock);
++	if (ret)
++		return ret;
++
+ 	dsi->lanes = 4;
+ 	dsi->format = MIPI_DSI_FMT_RGB888;
+ 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO_BURST |
+@@ -337,6 +457,7 @@
+ 	.driver = {
+ 		.name = "panel-samsung-s6e3fc3",
+ 		.of_match_table = s6e3fc3_of_match,
++		.dev_groups = s6e3fc3_groups,
+ 	},
+ };
+ module_mipi_dsi_driver(s6e3fc3_driver);

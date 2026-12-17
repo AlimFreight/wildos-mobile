@@ -1,0 +1,23 @@
+wildos-mobile-kernel (0.1.2) trixie; urgency=medium
+
+  * An oops no longer panics: the panic came before the journal could keep
+    the oops, and ramoops does not survive a restart on this phone.
+    wild-oops-restart restarts the phone once the oops is on flash.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 09:20:43 +0000
+
+wildos-mobile-kernel (0.1.1) trixie; urgency=medium
+
+  * An oops or a CPU stuck in the kernel restarts the phone instead of
+    leaving it to freeze: two oopses were survived on 2026-11-26 and the
+    third hung the phone until a forced reset.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 08:33:12 +0000
+
+wildos-mobile-kernel (0.1.0) trixie; urgency=medium
+
+  * First version: crash logs kept across reboots through pstore, panic
+    reboots after 10 s, warnings and oopses never reboot. Depends on
+    e2fsprogs so the initramfs root check does not cost 5 s.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 14:00:00 +0000

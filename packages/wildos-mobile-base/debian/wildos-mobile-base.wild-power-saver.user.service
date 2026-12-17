@@ -1,0 +1,12 @@
+[Unit]
+Description=Battery Saver's schedule: on at the level set in Settings, off on the charger
+Documentation=file:///usr/lib/wildos-mobile/wild-power-saver
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/wildos-mobile/wild-power-saver
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

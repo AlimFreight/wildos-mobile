@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+"""Makes power-profiles-daemon's power-saver profile save power on a phone.
+
+    wildos-power-profile            follow the active profile (the service)
+    wildos-power-profile apply P    apply profile P once (power-saver, balanced)
+    wildos-power-profile status     what is applied now
+
+On ARM phones power-profiles-daemon has no driver of its own (it runs its
+placeholder), so the profile it holds changes nothing by itself. This
+service watches ActiveProfile and, in power-saver, caps the CPU clusters
+and slows dirty page writeback (power-saver.conf). Leaving power-saver
+puts both back.
+"""
+
+import glob
+import os
+import shlex
+import sys
+
+LIB = "/usr/lib/wildos"
+CPUFREQ = "/sys/devices/system/cpu/cpufreq"
+WRITEBACK = "/proc/sys/vm/dirty_writeback_centisecs"
+DEFAULT_WRITEBACK = "500"
+PPD = [("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+       ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles")]
+
+
+def log(*args):
+    print(*args, flush=True)
+
+
+def read_conf():
+    conf = {"CPU_CAP_PERCENT": "60", "CPU_CAPS": "", "DIRTY_WRITEBACK_CENTISECS": "1500"}
+    files = [os.path.join(LIB, "power-saver.conf")]
+    files += sorted(glob.glob(os.path.join(LIB, "power-saver.conf.d", "*.conf")))
+    files += ["/etc/wildos/power-saver.conf"]
+    for path in files:
+        try:
+            with open(path) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    conf[k.strip()] = " ".join(shlex.split(v))
+        except OSError:
+            pass
+    return conf
+
+
+def read(path):
+    with open(path) as f:
+        return f.read().strip()
+
+
+def write(path, value):
+    try:
+        with open(path, "w") as f:
+            f.write(str(value))
+        return True
+    except OSError as e:
+        log("could not write", path + ":", e)
+        return False
+
+
+def policies():
+    out = []
+    for d in sorted(glob.glob(os.path.join(CPUFREQ, "policy*"))):
+        try:
+            top = int(read(os.path.join(d, "cpuinfo_max_freq")))
+            low = int(read(os.path.join(d, "cpuinfo_min_freq")))
+        except (OSError, ValueError):
+            continue
+        try:
+            steps = sorted(int(x) for x in read(os.path.join(d, "scaling_available_frequencies")).split())
+        except (OSError, ValueError):
+            steps = []
+        out.append({"name": os.path.basename(d), "dir": d, "max": top, "min": low, "steps": steps})
+    return out
+
+
+def caps(conf):
+    """{policy: kHz} for power-saver."""
+    pols = policies()
+    explicit = {}
+    for item in conf.get("CPU_CAPS", "").split():
+        name, _, khz = item.partition(":")
+        if khz.isdigit():
+            explicit[name] = int(khz)
+    if explicit:
+        return {p["name"]: max(p["min"], min(p["max"], explicit[p["name"]]))
+                for p in pols if p["name"] in explicit}
+    try:
+        share = max(10, min(100, int(conf.get("CPU_CAP_PERCENT", "60"))))
+    except ValueError:
+        share = 60
+    if share >= 100 or not pols:
+        return {}
+    # One cluster for everything: it is capped too, or nothing would change.
+    smallest = min(pols, key=lambda p: p["max"])["name"] if len(pols) > 1 else None
+    out = {}
+    for p in pols:
+        if p["name"] == smallest:
+            continue
+        want = p["max"] * share // 100
+        fits = [s for s in p["steps"] if s <= want]
+        out[p["name"]] = max(fits) if fits else max(p["min"], want)
+    return out
+
+
+def apply(profile):
+    conf = read_conf()
+    saver = profile == "power-saver"
+    held = caps(conf) if saver else {}
+    for p in policies():
+        target = held.get(p["name"], p["max"])
+        write(os.path.join(p["dir"], "scaling_max_freq"), target)
+    wb = conf.get("DIRTY_WRITEBACK_CENTISECS", "1500") if saver else DEFAULT_WRITEBACK
+    if wb.isdigit():
+        write(WRITEBACK, wb)
+    log("%s: %s" % (profile, ", ".join("%s at %d MHz" % (k, v // 1000) for k, v in held.items())
+                    or "CPU uncapped"))
+
+
+def status():
+    for p in policies():
+        try:
+            cur = int(read(os.path.join(p["dir"], "scaling_max_freq")))
+        except (OSError, ValueError):
+            cur = 0
+        log("%s: max %d of %d MHz" % (p["name"], cur // 1000, p["max"] // 1000))
+    try:
+        log("dirty_writeback_centisecs:", read(WRITEBACK))
+    except OSError:
+        pass
+    return 0
+
+
+def follow():
+    import dbus
+    import dbus.mainloop.glib
+    from gi.repository import GLib
+
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    state = {"profile": None}
+
+    def update(profile):
+        profile = str(profile)
+        if profile != state["profile"]:
+            state["profile"] = profile
+            apply(profile)
+
+    def read_profile():
+        for name, path in PPD:
+            try:
+                obj = bus.get_object(name, path)
+                return name, dbus.Interface(obj, "org.freedesktop.DBus.Properties").Get(name, "ActiveProfile")
+            except dbus.DBusException:
+                continue
+        return None, None
+
+    def changed(iface, props, _invalidated):
+        if "ActiveProfile" in props:
+            update(props["ActiveProfile"])
+
+    for name, path in PPD:
+        bus.add_signal_receiver(changed, signal_name="PropertiesChanged",
+                                dbus_interface="org.freedesktop.DBus.Properties",
+                                bus_name=name, path=path)
+
+    def owner(name, _old, new):
+        # The daemon restarted (or went away): read the profile again.
+        if new:
+            _, profile = read_profile()
+            if profile is not None:
+                update(profile)
+        else:
+            update("balanced")
+
+    for name, _ in PPD:
+        bus.add_signal_receiver(lambda n, o, w, name=name: owner(n, o, w) if n == name else None,
+                                signal_name="NameOwnerChanged",
+                                dbus_interface="org.freedesktop.DBus",
+                                arg0=name)
+
+    _, profile = read_profile()
+    update(profile if profile is not None else "balanced")
+    GLib.MainLoop().run()
+    return 0
+
+
+def main(argv):
+    if argv and argv[0] == "status":
+        return status()
+    if os.geteuid() != 0:
+        print("wildos-power-profile: run as root", file=sys.stderr)
+        return 1
+    if argv and argv[0] == "apply" and len(argv) == 2:
+        apply(argv[1])
+        return 0
+    if argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    return follow()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

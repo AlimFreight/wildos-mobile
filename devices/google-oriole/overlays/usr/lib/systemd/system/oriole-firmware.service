@@ -1,0 +1,17 @@
+# The drivers' firmware from this phone's own Android vendor partition
+# (oriole-firmware), before udev loads any driver that asks for it.
+[Unit]
+Description=Pixel 6 firmware from the phone's own vendor partition
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+ConditionPathExists=!/var/lib/wildos/firmware/.oriole-firmware
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60s
+ExecStart=/usr/libexec/oriole-firmware
+
+[Install]
+WantedBy=sysinit.target

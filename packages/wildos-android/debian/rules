@@ -1,0 +1,13 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@
+
+# Files from a Windows checkout carry no modes; the scripts must run.
+override_dh_fixperms:
+	dh_fixperms
+	chmod 755 debian/wildos-android/usr/libexec/wildos-android/props \
+		debian/wildos-android/usr/libexec/wildos-android/launch \
+		debian/wildos-android/usr/libexec/wildos-android/gpu-patch \
+		debian/wildos-android/usr/libexec/wildos-android/setup \
+		debian/wildos-android/usr/libexec/wildos-android/get-app

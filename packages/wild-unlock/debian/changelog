@@ -1,0 +1,59 @@
+wild-unlock (0.1.6) trixie; urgency=medium
+
+  * The unlock screen is set in Albert Sans like the rest of the phone:
+    titles 550, body 400, digits 300, buttons 480.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wild-unlock (0.1.5) trixie; urgency=medium
+
+  * Password and pattern unlock, as chosen in Settings > Screen lock and
+    kept in the LUKS2 header's subsystem field.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 21:00:00 +0000
+
+wild-unlock (0.1.4) trixie; urgency=medium
+
+  * The start-up PIN pad's keys are rounded squares (22 point corners)
+    and its dots are diamonds, as on the lock screen.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 11:11:12 +0000
+
+wild-unlock (0.1.3) trixie; urgency=medium
+
+  * The screen is the lock screen's PIN pad: the blurred, dimmed wallpaper,
+    the lock tile, "Enter PIN", six dots and the 76pt glass keypad at the
+    lock screen's sizes and places, with its lit keys, popping dots, OK
+    key after four digits, a shake and "Wrong PIN" after a wrong one, and
+    Emergency at the bottom left. The keys are where they are on the lock
+    screen (4 at 260,1090, 0 at 539,1589 on the Pixel 6).
+  * It opens on the start-up logo Plymouth was showing and fades the pad
+    in, and on the right PIN fades back to the logo, gives up the display
+    without closing it and has Plymouth take over on the same frame before
+    it exits. The screen used to go black between them. Plymouth is told
+    the PIN is in (update --status=wild-unlock), which starts its loading
+    phase.
+  * Killed (the bench's unlock script, QEMU's), it hands over the same way.
+  * Nothing it starts can write into cryptsetup's PIN pipe.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:00:00 +0000
+
+wild-unlock (0.1.2) trixie; urgency=medium
+
+  * The PIN pad shows as soon as it can instead of waiting for the
+    start-up animation's six second opening.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 21:00:00 +0000
+
+wild-unlock (0.1.1) trixie; urgency=medium
+
+  * First start: the same screen chooses the data partition's PIN (--title,
+    --subtitle, --retry-text, and WILD_UNLOCK_MODE in the keyscript).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-unlock (0.1.0) trixie; urgency=medium
+
+  * First version, on buffybox 3.6.0.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 20 Nov 2026 16:30:00 +0000

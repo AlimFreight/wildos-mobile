@@ -1,0 +1,70 @@
+wildos-mobile-branding (0.1.7) trixie; urgency=medium
+
+  * Depends on fonts-atkinson-hyperlegible, the second interface font.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:11:59 +0000
+
+wildos-mobile-branding (0.1.6) trixie; urgency=medium
+
+  * Albert Sans is the only interface typeface: Inter is gone. Fixed
+    weights 300, 400, 480 and 550 are made from the variable font for the
+    disk unlock screen, which cannot use a variable font.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wildos-mobile-branding (0.1.5) trixie; urgency=medium
+
+  * plymouthd.conf is written whole with Theme first. With DeviceScale
+    above it, plymouth-set-default-theme answered "text" and the 6T's
+    initramfs started Plymouth's text theme, so boot messages showed on
+    the panel.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 12:00:00 +0000
+
+wildos-mobile-branding (0.1.4) trixie; urgency=medium
+
+  * Three more wallpapers, Lagoon, Iris and Meadow, by Andrei Castanha
+    (Unsplash licence).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 10:00:00 +0000
+
+wildos-mobile-branding (0.1.3) trixie; urgency=medium
+
+  * fastfetch is in, with the desktop's Wild OS logo and colours
+    (wildos-branding's wildos.txt, unchanged) in place of Debian's, above
+    the details to fit a phone's terminal.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 12:00:00 +0000
+
+wildos-mobile-branding (0.1.2) trixie; urgency=medium
+
+  * Plymouth draws at the panel's own scale (DeviceScale=1): it doubled
+    everything on the Pixel's high-DPI panel, so the logo jumped bigger
+    and lower between U-Boot's and the shell's, which sit in the same
+    place.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 10:45:00 +0000
+
+wildos-mobile-branding (0.1.1) trixie; urgency=medium
+
+  * The start-up animation goes logo, PIN, loading: the W and the diamond
+    stand in full colour from the bootloader to the PIN, where U-Boot drew
+    them, and the trace and the bar run only from the PIN on. The bar
+    closes in on 78 percent and never passes it, so the shell carries it
+    on to full instead of a full bar starting again. The bar used to
+    follow time since power on, which the PIN pad made full long before
+    the shell came up.
+  * The frames either side of Plymouth, in /usr/share/wildos/boot: the logo
+    the unlock screen hands over on, the frame the compositor starts on,
+    and the unlock screen's wallpaper (the lock screen's blurred PIN
+    background).
+  * Message requests go to SetDisplayMessageFunction (SetMessageFunction
+    does not exist, so they were never caught).
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:00:00 +0000
+
+wildos-mobile-branding (0.1.0) trixie; urgency=medium
+
+  * Start-up animation as a Plymouth script theme; Inter 4.1.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 20 Nov 2026 17:00:00 +0000

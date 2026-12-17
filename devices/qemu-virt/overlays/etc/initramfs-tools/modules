@@ -1,0 +1,17 @@
+# What the VM needs before the root filesystem is mounted, with
+# MODULES=list (conf.d/wildos-device.conf). Dependencies come along.
+# Root: the virtio disk, LUKS (aes-xts with the ARMv8 crypto extensions)
+# and ext4.
+virtio_blk
+dm_crypt
+aes_ce_blk
+xts
+ext4
+# The disk unlock screen: display, keyboard and tablet, and fw_cfg for the
+# development PIN (qemu-keyscript).
+virtio_gpu
+virtio_input
+evdev
+qemu_fw_cfg
+# Entropy for the crng before the disk is unlocked.
+virtio_rng

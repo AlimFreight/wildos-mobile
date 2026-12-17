@@ -1,0 +1,15 @@
+#!/bin/sh
+# Erase all data: destroys the data partition's keys, so nothing on it can
+# ever be read again, and restarts. The initramfs then finds no encryption
+# header and sets the phone up as new, from the system image's factory
+# state (docs/updates.md). The system slots are not touched.
+set -eu
+data=/dev/disk/by-partlabel/userdata
+[ -b "$data" ] || { echo "factory-reset: no data partition" >&2; exit 1; }
+cryptsetup isLuks "$data" || { echo "factory-reset: the data partition is not encrypted" >&2; exit 1; }
+# The running system keeps its key in memory until the restart; the header
+# and every key slot on the disk go now.
+cryptsetup erase --batch-mode "$data"
+wipefs -a -q "$data"
+sync
+systemctl reboot --force

@@ -1,0 +1,31 @@
+Source: wild-store
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-store
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-apps (>= 0.4.0),
+         libglib2.0-bin,
+         qml6-module-qtquick,
+         qml6-module-qtquick-controls,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript,
+         qt6-svg-plugins,
+         wild-ui (>= 0.4.2)
+Description: Wild OS Store
+ The Wild OS app store. Installs, updates and removes Wild OS platform apps
+ from the repositories the phone trusts, through the wild-apps runtime. Each app
+ page shows the trust marks Wild OS gives it and a plain list of what the
+ app can use, read from its manifest.

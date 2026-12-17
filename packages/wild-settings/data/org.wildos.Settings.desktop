@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Wi-Fi, sound, display, wallpaper, privacy and more
+Exec=wild-settings
+Icon=preferences-system
+Categories=Settings;
+Keywords=wifi;sound;display;wallpaper;privacy;security;battery;updates;
+StartupNotify=true
+StartupWMClass=org.wildos.Settings
+X-Purism-FormFactor=Workstation;Mobile;
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait

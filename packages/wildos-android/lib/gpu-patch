@@ -1,0 +1,32 @@
+#!/usr/bin/python3
+"""Makes the Android container's own Mesa (Waydroid's vendor image, Mesa 26)
+drive the Pixel 6's Mali-G78 MP20, GPU product 0x9202, which its panfrost
+model list does not have. The second G57 entry (product 0x9003, a part no
+Pixel has) is relabelled 0x9202: the G78 is Valhall v9 with the same job
+manager as the G57, which is how pixel6-mainline-nura's Mesa patch adds it
+(devices/google-oriole/mesa/gs101-g78.patch for the host's Mesa).
+
+Entries are {u32 gpu_prod_id, u32 gpu_prod_id_mask, u32 gpu_variant, ...},
+the product in bits 16 to 31. Writes the patched copy to OUT, leaving the
+image alone; Waydroid's vendor overlay puts it over the original.
+
+    gpu-patch IN OUT
+"""
+import struct
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+data = bytearray(open(src, "rb").read())
+mask = 0xFF0F0000  # ARCH_MAJOR | ARCH_MINOR | PRODUCT_MAJOR
+g57a = struct.pack("<III", 0x9001 << 16, mask, 0)
+g57b = struct.pack("<III", 0x9003 << 16, mask, 0)
+g78 = struct.pack("<III", 0x9202 << 16, mask, 0)
+
+if data.count(g78):
+    sys.exit("already knows the G78")
+a, b = data.find(g57a), data.find(g57b)
+if a < 0 or b < 0 or data.count(g57b) != 1 or not 0 < b - a <= 128:
+    sys.exit("model list not as expected (G57 entries at %d and %d)" % (a, b))
+data[b:b + len(g78)] = g78
+open(dst, "wb").write(data)
+print("relabelled the G57 entry at 0x%x as the G78 (entries %d bytes apart)" % (b, b - a))

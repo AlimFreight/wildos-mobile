@@ -1,0 +1,18 @@
+{{- $architecture := or .architecture "arm64" -}}
+{{- $image := or .image "wildos-mobile-google-oriole" -}}
+
+# Hands the kernel, initramfs, device tree and command line to
+# tools/wild-release, which puts them on the slot's wboot partition.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: run
+    description: Write the kernel command line
+    chroot: true
+    script: write-cmdline.sh
+
+  - action: run
+    description: Export kernel, initramfs, device tree and command line
+    chroot: false
+    script: export-boot.sh {{ $image }}

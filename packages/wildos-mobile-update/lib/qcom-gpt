@@ -1,0 +1,354 @@
+#!/usr/bin/python3
+"""Qualcomm A/B slots in the GPT, changed the way ABL changes them.
+
+    qcom-gpt [--disk DEV]... [--sector-size N] info
+    qcom-gpt [...] check [a|b]
+    qcom-gpt [...] set-active a|b [--tries N]
+    qcom-gpt [...] mark-successful a|b
+    qcom-gpt [...] mark-unbootable a|b
+    qcom-gpt boot-lun [a|b]
+
+ABL keeps two things per slot. The bits in the attributes of boot_a and
+boot_b (48-49 priority, 50 active, 51-53 tries left, 54 successful, 55
+unbootable) pick the slot. And every partition of the slot not in use has
+its type GUID replaced by 77036cd4-...: ABL, the modem and TZ find their
+images by type, so the two have to agree or ABL cannot load either boot
+partition. sfdisk is not used: it rewrites the protective MBR and moves the
+backup entry array, where this only changes entry bytes and the CRCs.
+
+Each disk is written backup first, then primary, so a write cut short leaves
+one whole copy that ABL can fall back to. The disk holding boot_a/boot_b is
+written last: the bits only move once every other partition is in place.
+Pairs split across disks (xbl, xbl_config) are not swapped: the UFS boot
+LUN picks those, and set-active switches it (bBootLunEn, 1 = A, 2 = B)
+after the tables, as ABL does. ABL stops in fastboot when the enabled boot
+LUN and the active slot disagree (2026-12-09: an update to B that left the
+LUN on A). The LUN only moves when both copies of xbl and xbl_config are
+the same, so the phone starts the same first-stage loader either way.
+"""
+import argparse
+import ctypes
+import fcntl
+import glob
+import hashlib
+import os
+import struct
+import sys
+import uuid
+import zlib
+
+INACTIVE = uuid.UUID("77036cd4-03d5-42bb-8ed1-37e5a88baa34")
+PRIO, ACTIVE, TRIES, SUCCESSFUL, UNBOOTABLE = 48, 50, 51, 54, 55
+
+
+def die(msg):
+    print(f"qcom-gpt: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+class Disk:
+    def __init__(self, path, ss):
+        self.path, self.ss = path, ss
+        with open(path, "rb") as f:
+            f.seek(ss)
+            hdr = f.read(ss)
+            if hdr[:8] != b"EFI PART":
+                raise ValueError("no GPT")
+            self.hsize = struct.unpack_from("<I", hdr, 12)[0]
+            self.my, self.alt = struct.unpack_from("<QQ", hdr, 24)
+            self.elba, self.n, self.esz = struct.unpack_from("<QII", hdr, 72)
+            self._check(hdr, "primary header")
+            f.seek(self.elba * ss)
+            self.ents = bytearray(f.read(self.n * self.esz))
+            if zlib.crc32(self.ents) != struct.unpack_from("<I", hdr, 88)[0]:
+                raise ValueError("primary entries CRC")
+            f.seek(self.alt * ss)
+            bhdr = f.read(ss)
+            self._check(bhdr, "backup header")
+            self.belba = struct.unpack_from("<Q", bhdr, 72)[0]
+            f.seek(self.belba * ss)
+            if f.read(self.n * self.esz) != bytes(self.ents):
+                raise ValueError("backup entries differ from the primary")
+        self.hdr, self.bhdr = bytearray(hdr[: self.hsize]), bytearray(bhdr[: self.hsize])
+        self.orig = bytes(self.ents)
+
+    def _check(self, h, what):
+        if h[:8] != b"EFI PART":
+            raise ValueError(what)
+        hh = bytearray(h[: self.hsize])
+        crc = struct.unpack_from("<I", hh, 16)[0]
+        hh[16:20] = b"\0\0\0\0"
+        if zlib.crc32(hh) != crc:
+            raise ValueError(what + " CRC")
+
+    def parts(self):
+        out = {}
+        for i in range(self.n):
+            e = self.ents[i * self.esz : (i + 1) * self.esz]
+            if e[:16] == b"\0" * 16:
+                continue
+            name = e[56:128].decode("utf-16le").split("\0")[0]
+            out[name] = i
+        return out
+
+    def type_of(self, i):
+        return uuid.UUID(bytes_le=bytes(self.ents[i * self.esz : i * self.esz + 16]))
+
+    def set_type(self, i, t):
+        self.ents[i * self.esz : i * self.esz + 16] = t.bytes_le
+
+    def attrs(self, i):
+        return struct.unpack_from("<Q", self.ents, i * self.esz + 48)[0]
+
+    def set_attrs(self, i, v):
+        struct.pack_into("<Q", self.ents, i * self.esz + 48, v)
+
+    def changed(self):
+        return bytes(self.ents) != self.orig
+
+    def write(self):
+        crc = zlib.crc32(self.ents)
+        fd = os.open(self.path, os.O_WRONLY)
+        try:
+            for h, elba, lba in ((self.bhdr, self.belba, self.alt), (self.hdr, self.elba, self.my)):
+                struct.pack_into("<I", h, 88, crc)
+                h[16:20] = b"\0\0\0\0"
+                struct.pack_into("<I", h, 16, zlib.crc32(h))
+                os.pwrite(fd, bytes(self.ents), elba * self.ss)
+                os.fsync(fd)
+                os.pwrite(fd, bytes(h), lba * self.ss)
+                os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+SG_IO = 0x2285
+
+
+class SgIoV4(ctypes.Structure):
+    _fields_ = [
+        ("guard", ctypes.c_int32), ("protocol", ctypes.c_uint32), ("subprotocol", ctypes.c_uint32),
+        ("request_len", ctypes.c_uint32), ("request", ctypes.c_uint64), ("request_tag", ctypes.c_uint64),
+        ("request_attr", ctypes.c_uint32), ("request_priority", ctypes.c_uint32),
+        ("request_extra", ctypes.c_uint32), ("max_response_len", ctypes.c_uint32),
+        ("response", ctypes.c_uint64), ("dout_iovec_count", ctypes.c_uint32),
+        ("dout_xfer_len", ctypes.c_uint32), ("din_iovec_count", ctypes.c_uint32),
+        ("din_xfer_len", ctypes.c_uint32), ("dout_xferp", ctypes.c_uint64), ("din_xferp", ctypes.c_uint64),
+        ("timeout", ctypes.c_uint32), ("flags", ctypes.c_uint32), ("usr_ptr", ctypes.c_uint64),
+        ("spare_in", ctypes.c_uint32), ("driver_status", ctypes.c_uint32),
+        ("transport_status", ctypes.c_uint32), ("device_status", ctypes.c_uint32),
+        ("retry_delay", ctypes.c_uint32), ("info", ctypes.c_uint32), ("duration", ctypes.c_uint32),
+        ("response_len", ctypes.c_uint32), ("din_resid", ctypes.c_int32), ("dout_resid", ctypes.c_int32),
+        ("generated_tag", ctypes.c_uint64), ("spare_out", ctypes.c_uint32), ("padding", ctypes.c_uint32),
+    ]
+
+
+def boot_lun(node, value=None):
+    """Reads bBootLunEn, or writes it first when value is given (UFS query
+    UPIU through the BSG node: function 0x01/0x81, opcode 3/4, IDN 0)."""
+    write = value is not None
+    header = struct.pack(">BBBBBBBBBBH", 0x16, 0, 0, 0, 0, 0x81 if write else 0x01, 0, 0, 0, 0, 0)
+    qr = struct.pack(">BBBBHHIII", 4 if write else 3, 0, 0, 0, 0, 0, value or 0, 0, 0)
+    req = ctypes.create_string_buffer(struct.pack("<I", 0x16) + header + qr)
+    rsp = ctypes.create_string_buffer(128)
+    io = SgIoV4(guard=ord("Q"), protocol=0, subprotocol=2, request_len=len(req.raw),
+                request=ctypes.addressof(req), max_response_len=len(rsp.raw),
+                response=ctypes.addressof(rsp), timeout=5000)
+    fd = os.open(node, os.O_RDWR)
+    try:
+        fcntl.ioctl(fd, SG_IO, io)
+    finally:
+        os.close(fd)
+    if struct.unpack_from("<i", rsp.raw, 0)[0] != 0:
+        die("the UFS boot LUN query failed")
+    return struct.unpack_from(">I", rsp.raw, 28)[0]
+
+
+def same_bootloaders():
+    for name in ("xbl", "xbl_config"):
+        sums = set()
+        for s in "ab":
+            with open(f"/dev/disk/by-partlabel/{name}_{s}", "rb") as f:
+                sums.add(hashlib.sha256(f.read()).hexdigest())
+        if len(sums) != 1:
+            return name
+    return None
+
+
+def other(s):
+    return "b" if s == "a" else "a"
+
+
+def get_bits(v, lo, n):
+    return (v >> lo) & ((1 << n) - 1)
+
+
+def put_bits(v, lo, n, x):
+    m = ((1 << n) - 1) << lo
+    return (v & ~m) | ((x << lo) & m)
+
+
+def slot_info(v):
+    return dict(
+        active=get_bits(v, ACTIVE, 1),
+        priority=get_bits(v, PRIO, 2),
+        tries=get_bits(v, TRIES, 3),
+        successful=get_bits(v, SUCCESSFUL, 1),
+        unbootable=get_bits(v, UNBOOTABLE, 1),
+    )
+
+
+def set_slot(v, active, priority, tries, successful, unbootable):
+    v = put_bits(v, ACTIVE, 1, active)
+    v = put_bits(v, PRIO, 2, priority)
+    v = put_bits(v, TRIES, 3, tries)
+    v = put_bits(v, SUCCESSFUL, 1, successful)
+    return put_bits(v, UNBOOTABLE, 1, unbootable)
+
+
+def load(args):
+    paths = args.disk or sorted(
+        "/dev/" + os.path.basename(d) for d in glob.glob("/sys/block/*") if os.path.exists(d + "/device")
+    )
+    disks = []
+    for p in paths:
+        ss = args.sector_size
+        if not ss:
+            try:
+                with open(f"/sys/block/{os.path.basename(p)}/queue/logical_block_size") as f:
+                    ss = int(f.read())
+            except OSError:
+                ss = 4096
+        try:
+            disks.append(Disk(p, ss))
+        except (ValueError, OSError) as e:
+            if args.disk:
+                die(f"{p}: {e}")
+    boot = [d for d in disks if "boot_a" in d.parts() and "boot_b" in d.parts()]
+    if len(boot) != 1:
+        die("boot_a and boot_b not found on one disk")
+    return disks, boot[0]
+
+
+def pairs(d):
+    p = d.parts()
+    for name, i in p.items():
+        if name.endswith("_a") and name[:-2] + "_b" in p:
+            yield name[:-2], i, p[name[:-2] + "_b"]
+
+
+def type_slot(d, ia, ib):
+    """Which slot the types say is in use: a, b, or None when they disagree."""
+    ta, tb = d.type_of(ia), d.type_of(ib)
+    if ta == INACTIVE and tb != INACTIVE:
+        return "b"
+    if tb == INACTIVE and ta != INACTIVE:
+        return "a"
+    return None
+
+
+def cmd_info(disks, boot):
+    p = boot.parts()
+    for s in "ab":
+        i = slot_info(boot.attrs(p["boot_" + s]))
+        print(s, " ".join(f"{k}={v}" for k, v in i.items()))
+
+
+def cmd_check(disks, boot, want):
+    p = boot.parts()
+    bits = {s: slot_info(boot.attrs(p["boot_" + s])) for s in "ab"}
+    act = [s for s in "ab" if bits[s]["active"]]
+    want = want or (act[0] if len(act) == 1 else None)
+    bad = 0
+    if len(act) != 1:
+        print(f"boot bits: {len(act)} slots marked active")
+        bad += 1
+    for d in disks:
+        for base, ia, ib in pairs(d):
+            t = type_slot(d, ia, ib)
+            if t != want:
+                print(f"{d.path} {base}: types say {t or 'neither'}, expected {want}")
+                bad += 1
+    print(f"slot {want}: {'consistent' if not bad else f'{bad} problems'}")
+    return 1 if bad else 0
+
+
+def swap_types(d, want):
+    for base, ia, ib in pairs(d):
+        iw, ip = (ia, ib) if want == "a" else (ib, ia)
+        tw, tp = d.type_of(iw), d.type_of(ip)
+        real = tw if tw != INACTIVE else tp
+        if real == INACTIVE:
+            die(f"{d.path} {base}: both slots carry the inactive type; restore the table from a backup")
+        d.set_type(iw, real)
+        d.set_type(ip, INACTIVE)
+        # ABL marks every partition of the running slot active, not only boot.
+        d.set_attrs(iw, put_bits(d.attrs(iw), ACTIVE, 1, 1))
+        d.set_attrs(ip, put_bits(d.attrs(ip), ACTIVE, 1, 0))
+
+
+def commit(disks, boot):
+    for d in [x for x in disks if x is not boot] + [boot]:
+        if d.changed():
+            d.write()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--disk", action="append", help="disk or image (default: every disk in /sys/block)")
+    ap.add_argument("--sector-size", type=int, default=0)
+    ap.add_argument("cmd", choices=["info", "check", "set-active", "mark-successful", "mark-unbootable", "boot-lun"])
+    ap.add_argument("slot", nargs="?", choices=["a", "b"])
+    ap.add_argument("--tries", type=int, default=int(os.environ.get("SLOT_TRIES", "1")))
+    args = ap.parse_args()
+    if args.cmd == "boot-lun":
+        # The LUN alone, for phones whose slots are not kept in the GPT
+        # (Pixel 6: devinfo) but which start from a UFS boot LUN all the same.
+        node = os.environ.get("UFS_BSG", "/dev/bsg/ufs-bsg0")
+        if args.slot:
+            want = 1 if args.slot == "a" else 2
+            boot_lun(node, want)
+            if boot_lun(node) != want:
+                die(f"the boot LUN did not change to {want}")
+        print(boot_lun(node))
+        return 0
+    disks, boot = load(args)
+    if args.cmd == "info":
+        return cmd_info(disks, boot)
+    if args.cmd == "check":
+        return cmd_check(disks, boot, args.slot)
+    if not args.slot:
+        die(f"{args.cmd} needs a slot")
+    s, p = args.slot, boot.parts()
+    iw, ip = p["boot_" + s], p["boot_" + other(s)]
+    lun_node = None if args.disk else os.environ.get("UFS_BSG", "/dev/bsg/ufs-bsg0")
+    if args.cmd == "set-active" and lun_node and os.path.exists(lun_node):
+        differs = same_bootloaders()
+        if differs:
+            die(f"{differs}_a and {differs}_b differ: not switching the boot LUN, so not the slot either")
+    if args.cmd == "set-active":
+        for d in disks:
+            swap_types(d, s)
+        o = slot_info(boot.attrs(ip))
+        # The other slot keeps its successful mark: it is the fallback.
+        boot.set_attrs(ip, set_slot(boot.attrs(ip), 0, 1, o["tries"], o["successful"], o["unbootable"]))
+        boot.set_attrs(iw, set_slot(boot.attrs(iw), 1, 3, args.tries, 0, 0))
+    elif args.cmd == "mark-successful":
+        i = slot_info(boot.attrs(iw))
+        # A full count of tries too, as Android's boot control gives a slot
+        # marked good: a slot left at none can stop the phone in fastboot.
+        boot.set_attrs(iw, set_slot(boot.attrs(iw), i["active"], i["priority"], 7, 1, 0))
+    else:
+        i = slot_info(boot.attrs(iw))
+        boot.set_attrs(iw, set_slot(boot.attrs(iw), i["active"], i["priority"], 0, 0, 1))
+    commit(disks, boot)
+    if args.cmd == "set-active" and lun_node and os.path.exists(lun_node):
+        want = 1 if s == "a" else 2
+        boot_lun(lun_node, want)
+        if boot_lun(lun_node) != want:
+            die(f"the boot LUN did not change to {want}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

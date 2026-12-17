@@ -1,0 +1,26 @@
+Source: wildos-mobile-performance
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13), libsystemd-dev, pkgconf
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-mobile-performance
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         systemd-zram-generator
+Description: Wild OS Mobile speed and battery tuning
+ System-wide tuning that makes a Linux phone behave like a modern Android
+ phone, on every device Wild OS supports (device-specific values come from
+ the device's own configuration):
+  * wildos-perfd: the app on screen, the shell and the compositor get the
+    CPU first; background apps are clamped, then frozen after 10 s; touch
+    input boosts the clock; background apps are closed before memory runs
+    out; the shell's code stays in RAM; most used apps are preloaded
+  * zram with zstd, swappiness and reclaim tuned for it, multi-generation
+    LRU, transparent huge pages only on request
+  * runtime power management, Wi-Fi power save, audio devices that sleep
+    3 s after the last sound, a small journal on flash
+  * maintenance jobs (upgrades, trim, backups) only at night on the charger
+  * no documentation, manual pages or help files installed

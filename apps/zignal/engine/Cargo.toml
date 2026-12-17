@@ -1,0 +1,39 @@
+[package]
+name = "zignal-engine"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+# A static library the Qt app links; nothing of Rust ships but this.
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# Flare's UI-free service layer over presage and libsignal. Fetched at the
+# pinned revision and patched by fetch-upstream.sh into third_party/.
+ftypes = { package = "flare-types", path = "third_party/flare-backend/flare-types" }
+fmanager = { package = "flare-manager", path = "third_party/flare-backend/flare-manager" }
+fstore = { package = "flare-store", path = "third_party/flare-backend/flare-store" }
+presage = { git = "https://github.com/whisperfish/presage", rev = "290effe47721332357ba5ec143e1a3630b07c3fe" }
+libsignal-service = { git = "https://github.com/whisperfish/libsignal-service-rs", rev = "7a7526741dfd9ad4c4894717f22651eb0506fb7e", default-features = false, features = ["phonenumber"] }
+
+tokio = { version = "1.53.2", features = ["rt", "macros", "time", "sync"] }
+futures = "0.3"
+serde_json = "1"
+chrono = "0.4"
+url = "2.5"
+uuid = "1.28"
+hex = "0.4"
+phonenumber = "0.3"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = "debuginfo"

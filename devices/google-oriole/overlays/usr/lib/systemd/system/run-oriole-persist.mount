@@ -1,0 +1,12 @@
+# The phone's own factory calibration (haptics, speakers, sensors), never
+# written from Linux: 61-oriole-stock-ro.rules also makes the partition
+# read-only at the block layer. noload: no journal replay on a read-only
+# mount.
+[Unit]
+Description=Pixel 6 persist partition (factory calibration, read-only)
+
+[Mount]
+What=/dev/disk/by-partlabel/persist
+Where=/run/oriole/persist
+Type=ext4
+Options=ro,noload,nodev,nosuid,noexec

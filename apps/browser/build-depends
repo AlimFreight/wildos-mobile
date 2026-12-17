@@ -1,0 +1,6 @@
+# The ad blocker (Rust, through Corrosion) and QtWebEngine.
+corrosion
+qt6-webengine-dev
+qt6-webchannel-dev
+qt6-positioning-dev
+qt6-svg-dev

@@ -1,0 +1,90 @@
+{{- $architecture := or .architecture "arm64" -}}
+{{- $rootfs := or .rootfs "rootfs.tar.gz" -}}
+{{- $image := or .image "wildos-mobile" -}}
+{{- $pbkdf_memory := or .pbkdf_memory "262144" -}}
+{{- $pbkdf_iterations := or .pbkdf_iterations "4" -}}
+{{- $keyscript := or .keyscript "/usr/share/wild-unlock/keyscript" -}}
+{{- $keyscript_arg := or .keyscript_arg "none" -}}
+{{- $compositor := or .compositor "phoc" -}}
+{{- $version := or .version "0" -}}
+{{- $compatible := or .compatible "wildos-mobile" -}}
+{{- $server := or .server "" -}}
+{{- $slot_backend := or .slot_backend "gpt" -}}
+{{- $boot_part := or .boot_part "boot" -}}
+
+# The system image: everything under /usr, read-only, with the defaults for
+# /etc, /var and /home kept in /usr/share/factory (docs/updates.md). The
+# device recipes add the kernel and whatever boots it; tools/wild-release
+# then seals it with dm-verity, signs the boot image and lays out the A/B
+# slots.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: unpack
+    file: {{ $rootfs }}
+
+  - action: overlay
+    description: Stage Wild OS packages
+    source: debs
+    destination: /var/cache/wildos-debs
+
+  - action: overlay
+    description: Stage the update keys' certificates
+    source: keys
+    destination: /var/tmp/wildos-keys
+
+  - action: run
+    description: Install Wild OS packages and the disk unlock screen
+    chroot: true
+    script: scripts/install-wildos.sh {{ $compatible }}
+
+  - action: run
+    description: Start the Wild OS session after the disk is unlocked
+    chroot: true
+    script: scripts/setup-session.sh
+
+  - action: run
+    description: The encrypted data partition (LUKS2, argon2id), set up on first start
+    chroot: true
+    script: scripts/setup-data.sh {{ $pbkdf_memory }} {{ $pbkdf_iterations }} {{ $keyscript }} {{ $keyscript_arg }}
+
+  - action: run
+    description: Stamp the release and its update settings
+    chroot: true
+    script: scripts/setup-release.sh {{ $version }} {{ $compatible }} {{ $slot_backend }} "{{ $server }}" {{ $boot_part }}
+
+  - action: recipe
+    description: Device kernel and bootloader
+    recipe: device/device.yaml
+
+  - action: run
+    description: Pick the compositor (phoc, or wild for wild-compositor)
+    chroot: true
+    script: scripts/setup-compositor.sh {{ $compositor }}
+
+  - action: run
+    description: Rebuild the initramfs with the unlock screen and crypttab
+    chroot: true
+    script: scripts/update-initramfs.sh
+
+  - action: run
+    description: Take out what the phone never uses
+    chroot: true
+    script: scripts/trim.sh
+
+  - action: run
+    description: Clean up
+    chroot: true
+    script: scripts/cleanup.sh
+
+  - action: recipe
+    description: Device boot files
+    recipe: device/finish.yaml
+    variables:
+      image: {{ $image }}
+
+  - action: run
+    description: Seal the system image (/usr, with the factory state)
+    chroot: false
+    script: scripts/seal.sh {{ $image }}

@@ -1,0 +1,175 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Android Open Source Project
+Source: https://dl.google.com/developers/android/rvc/images/gsi/aosp_arm64-exp-RP1A.200720.009-6720564-019b517d.zip
+Comment: The binary files under usr/lib/wildos-android11-runtime are taken
+ unchanged from Google's Android 11 AOSP generic system image (aosp_arm64,
+ RP1A.200720.009, build 6720564), built from the Android Open Source
+ Project's source at https://android.googlesource.com (tag
+ android-11.0.0_r1 and its neighbours). They are all AOSP open source; the
+ licence of each is given below, and the full notices of every AOSP module
+ are in AOSP's NOTICE files. No proprietary Google or OnePlus file is in this
+ package.
+
+Files: *
+Copyright: 2005-2020 The Android Open Source Project
+License: Apache-2.0
+Comment: system/build.prop, system/etc/vintf, and the libraries libbase,
+ libbinder, libcutils, libutils, liblog, libhardware, libhidlbase,
+ libvndksupport, libprocessgroup, libcgrouprc, libpackagelistparser and the
+ android.hardware.* HIDL interface libraries.
+
+Files: usr/lib/wildos-android11-runtime/root/apex/com.android.runtime/*
+       usr/lib/wildos-android11-runtime/root/system/lib64/ld-android.so
+Copyright: 2005-2020 The Android Open Source Project
+           1980-2014 The Regents of the University of California, the NetBSD
+           Foundation, the OpenBSD project and other contributors
+License: BSD-2-Clause and BSD-3-Clause and ISC and MIT and Apache-2.0
+Comment: bionic (the linker, libc, libm, libdl, libdl_android): Android's own
+ code is under the 2-clause BSD licence and Apache-2.0; code taken from the
+ BSDs and others keeps its own BSD, ISC or MIT notice (bionic/libc/NOTICE).
+
+Files: usr/lib/wildos-android11-runtime/root/system/lib64/libc++.so
+Copyright: 2003-2020 LLVM project contributors
+License: Apache-2.0 with LLVM exception
+Comment: libc++, from LLVM, under Apache-2.0 with the LLVM exception (older
+ parts also under the MIT and University of Illinois/NCSA licences).
+
+Files: usr/lib/wildos-android11-runtime/root/system/lib64/libcrypto.so
+Copyright: 1998-2020 The OpenSSL Project
+           1995-1998 Eric Young
+           2014-2020 Google Inc.
+License: OpenSSL and SSLeay and ISC
+Comment: BoringSSL. The OpenSSL and SSLeay licences are in BoringSSL's
+ LICENSE file; Google's own additions are under ISC.
+
+Files: usr/lib/wildos-android11-runtime/root/system/lib64/libxml2.so
+Copyright: 1998-2012 Daniel Veillard
+License: MIT
+
+Files: usr/lib/wildos-android11-runtime/root/system/lib64/libpcre2.so
+Copyright: 1997-2020 University of Cambridge
+License: BSD-3-Clause
+
+Files: usr/lib/wildos-android11-runtime/root/system/lib64/libselinux.so
+Copyright: none claimed (written for the NSA's SELinux)
+License: public-domain
+ This library (libselinux) is public domain software, i.e. not copyrighted.
+
+Files: usr/lib/wildos-android11-runtime/root/apex/com.android.art/*
+Copyright: 1991-2020 Unicode, Inc.
+           1995-2016 International Business Machines Corporation and others
+           2005-2020 The Android Open Source Project
+License: Unicode-DFS-2016 and ICU and Apache-2.0
+Comment: ICU (libicuuc, libicui18n) under the Unicode licence and, for its
+ older parts, the ICU licence; Android's libandroidicu wrapper under
+ Apache-2.0. The full text is ICU's LICENSE file
+ (https://github.com/unicode-org/icu/blob/main/LICENSE).
+
+Files: debian/* extract-runtime seeds upstream.conf
+Copyright: 2026 Wild OS contributors
+License: MIT
+
+License: Apache-2.0
+ On Debian systems, the complete text of the Apache License, Version 2.0 is
+ in /usr/share/common-licenses/Apache-2.0.
+
+License: Apache-2.0 with LLVM exception
+ Apache-2.0 (/usr/share/common-licenses/Apache-2.0) with this exception:
+ .
+ As an exception, if, as a result of your compiling your source code,
+ portions of this Software are embedded into an Object form of such source
+ code, you may redistribute such embedded portions in such Object form
+ without complying with the conditions of Sections 4(a), 4(b) and 4(d) of
+ the License.
+
+License: BSD-2-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ POSSIBILITY OF SUCH DAMAGE.
+
+License: BSD-3-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+ 3. Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived from this
+    software without specific prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ POSSIBILITY OF SUCH DAMAGE.
+
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+ SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
+ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
+ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to
+ deal in the Software without restriction, including without limitation the
+ rights to use, copy, modify, merge, publish, distribute, sublicense, and/or
+ sell copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+License: OpenSSL
+ The OpenSSL licence (BSD-style, with an advertising clause), as in
+ BoringSSL's LICENSE file shipped with AOSP's external/boringssl.
+
+License: SSLeay
+ The original SSLeay licence (BSD-style, with an advertising clause), as in
+ BoringSSL's LICENSE file shipped with AOSP's external/boringssl.
+
+License: ICU
+ The ICU licence (X-style permissive), as in ICU's LICENSE file.
+
+License: Unicode-DFS-2016
+ The Unicode, Inc. License Agreement for Data Files and Software, as in
+ ICU's LICENSE file.

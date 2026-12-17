@@ -1,0 +1,36 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/architecture.mk
+
+BUILD = _build
+PKG = debian/wild-unlock
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+	rm -rf src/wild_unlock
+	cp -r wild_unlock src/wild_unlock
+	# Same LVGL settings as unl0kr, plus its built-in TrueType renderer so the
+	# screen can use Albert Sans, and lines for the pattern lock's trail.
+	sed -e 's/^#define LV_USE_TINY_TTF 0/#define LV_USE_TINY_TTF 1/' \
+		-e 's/^#define LV_USE_LINE       0/#define LV_USE_LINE       1/' \
+		src/unl0kr/lv_conf.h > src/wild_unlock/lv_conf.h
+	grep -q "subdir('wild_unlock')" src/meson.build || echo "subdir('wild_unlock')" >> src/meson.build
+	dh_auto_configure --sourcedirectory=src --builddirectory=$(BUILD) -- -Dman=false -Dsystemd=false
+
+override_dh_auto_build:
+	ninja -C $(BUILD) wild_unlock/wild-unlock
+	python3 tools/render-assets.py $(BUILD)/assets 440 720 1080 1440
+
+override_dh_auto_install:
+	install -D -m 0755 $(BUILD)/wild_unlock/wild-unlock $(PKG)/usr/libexec/wild-unlock/wild-unlock
+	install -D -m 0755 initramfs/keyscript $(PKG)/usr/share/wild-unlock/keyscript
+	install -D -m 0755 initramfs/hook $(PKG)/usr/share/initramfs-tools/hooks/wild-unlock
+	install -d $(PKG)/usr/share/wild-unlock
+	install -m 0644 $(BUILD)/assets/*.raw $(PKG)/usr/share/wild-unlock/
+
+override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -rf $(BUILD) src/wild_unlock

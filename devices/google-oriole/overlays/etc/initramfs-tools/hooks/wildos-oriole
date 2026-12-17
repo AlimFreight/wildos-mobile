@@ -1,0 +1,17 @@
+#!/bin/sh
+# util-linux losetup for scripts/init-top/wildos-oriole-parts, which needs
+# --sector-size. Under its own name: initramfs-tools' busybox hook links its
+# applets over /usr/sbin/losetup, and busybox's has no --sector-size.
+#
+# udev's hardware database goes: nothing before the PIN looks a device's
+# name up in it, and it was 13 MB of the image the bootloader reads at
+# every start.
+set -e
+PREREQ="udev"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/sbin/losetup /usr/sbin/losetup.util-linux
+rm -f "${DESTDIR}/usr/lib/udev/hwdb.bin" "${DESTDIR}/etc/udev/hwdb.bin"

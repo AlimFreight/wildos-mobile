@@ -1,0 +1,4 @@
+#!/bin/sh
+# Starts RAUC's service with the slot the bootloader started
+# (androidboot.slot_suffix), see rauc.service.d/wildos.conf.
+exec /usr/bin/rauc --mount=/run/rauc/mnt --override-boot-slot="$(/usr/lib/wildos/update/slot current)" service

@@ -1,0 +1,44 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] input: fts_spi: log each event while the screen is off
+
+With tap to wake the controller's interrupt is a wake source, so any
+event it sends with the screen off wakes the phone from suspend.
+Unplugged on 2026-12-01 the phone woke every 4 to 5 minutes, "resumed by
+the touchscreen", and the shell saw no tap. Each event read while the
+screen is off is now logged (rate limited), so the next unplugged night
+says what the controller sends.
+---
+--- a/drivers/input/touchscreen/fts_spi/fts.c
++++ b/drivers/input/touchscreen/fts_spi/fts.c
+@@ -2978,6 +2978,15 @@
+ 			if (evt_data[0] == EVT_ID_NOEVENT)
+ 				break;
+ 			eventId = evt_data[0] >> 4;
++			/*
++			 * With the screen off every event woke the phone from
++			 * suspend, and unplugged it woke every few minutes with
++			 * no tap: say what each one was.
++			 */
++			if (info->lp_tap)
++				dev_info_ratelimited(info->dev,
++						     "screen off event %8ph\n",
++						     evt_data);
+ 			/*Ensure event ID is within bounds*/
+ 			if (eventId < NUM_EVT_ID) {
+ 				event_handler =
+@@ -3075,6 +3084,15 @@
+ 			if (evt_data[0] == EVT_ID_NOEVENT)
+ 				break;
+ 			eventId = evt_data[0] >> 4;
++			/*
++			 * With the screen off every event woke the phone from
++			 * suspend, and unplugged it woke every few minutes with
++			 * no tap: say what each one was.
++			 */
++			if (info->lp_tap)
++				dev_info_ratelimited(info->dev,
++						     "screen off event %8ph\n",
++						     evt_data);
+ 			/*Ensure event ID is within bounds*/
+ 			if (eventId < NUM_EVT_ID) {
+ 				event_handler =

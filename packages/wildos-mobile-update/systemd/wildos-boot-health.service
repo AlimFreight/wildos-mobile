@@ -1,0 +1,19 @@
+[Unit]
+Description=Check that a newly installed system started properly
+DefaultDependencies=no
+After=basic.target
+Before=boot-complete.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/dev/disk/by-partlabel/boot_a
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos/update/boot-health
+TimeoutStartSec=infinity
+# An unhealthy first start ends in a restart, which the bootloader counts
+# against the new slot.
+FailureAction=reboot
+
+[Install]
+RequiredBy=boot-complete.target

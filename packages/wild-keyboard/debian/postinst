@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # gnome-session starts whatever sm.puri.OSK0.desktop names as the
+    # session's on-screen keyboard; Squeekboard and phosh-osk-stub share
+    # this alternative.
+    update-alternatives --install /usr/share/applications/sm.puri.OSK0.desktop Phosh-OSK \
+        /usr/share/wild-keyboard/org.wildos.Keyboard.desktop 90
+    # Flatpak apps cannot load the session's Qt input context
+    # (QT_IM_MODULES=wildos); they keep Qt's own.
+    if command -v flatpak >/dev/null 2>&1; then
+        flatpak override --system --env=QT_IM_MODULES=wayland || true
+    fi
+fi
+#DEBHELPER#

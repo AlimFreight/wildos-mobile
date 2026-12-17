@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+
+# tools/fetch-upstream.sh unzips the GSI (upstream.conf) into src/: system.img.
+%:
+	dh $@
+
+# Uses the build container's debugfs, unzip and readelf (wildos-fingerprint
+# relies on its unzip the same way): native tools, which a cross build's
+# Build-Depends would install for arm64.
+override_dh_auto_build:
+	bash extract-runtime src/system.img seeds out
+
+override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -rf out
+
+# Bionic libraries for the sandbox's own linker: not for the host's, so no
+# shlibs, no dependencies taken from them, and the bytes stay as AOSP built
+# them.
+override_dh_shlibdeps:
+
+override_dh_makeshlibs:
+
+override_dh_strip:
+
+override_dh_dwz:
+
+override_dh_fixperms:
+	dh_fixperms
+	chmod 755 debian/wildos-android11-runtime/usr/lib/wildos-android11-runtime/root/apex/com.android.runtime/bin/linker64

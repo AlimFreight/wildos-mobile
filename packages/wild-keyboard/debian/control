@@ -1,0 +1,41 @@
+Source: wild-keyboard
+Section: x11
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               pkgconf,
+               qt6-base-dev,
+               qt6-base-private-dev,
+               qt6-declarative-dev,
+               qt6-wayland-dev,
+               qt6-wayland-private-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools,
+               qt6-wayland-dev-tools,
+               liblayershellqtinterface-dev,
+               libxkbcommon-dev,
+               libwayland-dev,
+               libwayland-bin
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-keyboard
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         qml6-module-qtquick,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript,
+         qt6-wayland,
+         xkb-data,
+         fonts-noto-color-emoji
+Recommends: feedbackd
+Description: Wild OS on-screen keyboard
+ The Wild OS keyboard: a Qt Quick layer-shell surface that types into the
+ focused field through the Wayland input method protocol, with word
+ suggestions, an autocorrect that one backspace undoes, accents on held
+ keys, sentence capitals and a full stop on two spaces. Suggestions come
+ from word lists on the phone and what the user types, which is learned
+ on the phone only and can be cleared.

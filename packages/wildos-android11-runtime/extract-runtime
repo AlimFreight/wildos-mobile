@@ -1,0 +1,112 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wild OS contributors
+#
+# extract-runtime: Android 11's runtime for the OnePlus 6T's fingerprint
+# sandbox, out of Google's AOSP generic system image, at package build time.
+#
+#   extract-runtime SYSTEM_IMG SEEDS OUTDIR
+#
+# Takes what tools/extract-fingerprint-vendor -d fajita takes from the
+# system side, by the same rules: the bionic linker and libc, libm, libdl
+# and libdl_android from the runtime APEX, the libraries named in SEEDS
+# and their DT_NEEDED closure from /system/lib64 (ICU from the ART APEX,
+# where Android 11 keeps it), system/build.prop and system/etc/vintf. Every
+# library's DT_NEEDED is then checked to resolve inside OUTDIR/root.
+#
+# The symlinks Android has (system/bin/linker64, system/lib64/libc.so...)
+# are made on the phone by wildos-fp-fajita-setup: debhelper would rewrite
+# absolute links into relative ones.
+#
+# Needs debugfs (e2fsprogs), unzip, readelf (binutils), simg2img for a
+# sparse image.
+set -euo pipefail
+
+img=$1 seeds=$2 out=$3
+die() { printf 'extract-runtime: %s\n' "$*" >&2; exit 1; }
+for t in debugfs unzip readelf; do command -v $t >/dev/null || die "$t not found"; done
+[[ -f $img ]] || die "no $img"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/a11rt.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+if [[ $(od -An -tx4 -N4 "$img" | tr -d ' ') == ed26ff3a ]]; then
+  command -v simg2img >/dev/null || die "a sparse image needs simg2img"
+  simg2img "$img" "$work/system.img"
+  img=$work/system.img
+fi
+[[ $(od -An -tx2 -j 1080 -N2 "$img" | tr -d ' ') == ef53 ]] || die "$img is not ext4"
+
+# debugfs exits 0 when a copy fails, so every result is checked after.
+rdump() { mkdir -p "$3"; debugfs -R "rdump $2 \"$3\"" "$1" 2>/dev/null; }
+dump() { debugfs -R "dump $2 \"$3\"" "$1" 2>/dev/null; [[ -s $3 ]] || die "no $2 in $(basename "$1")"; }
+
+mkdir -p "$work/s/system" "$work/r" "$work/i"
+rdump "$img" /system/lib64 "$work/s/system"
+rdump "$img" /system/etc/vintf "$work/s/system/etc"
+dump "$img" /system/build.prop "$work/s/system/build.prop"
+dump "$img" /system/apex/com.android.runtime.apex "$work/runtime.apex"
+dump "$img" /system/apex/com.android.art.release.apex "$work/art.apex"
+[[ -d $work/s/system/lib64 && -d $work/s/system/etc/vintf ]] || die "no system/lib64 or etc/vintf in the image"
+unzip -p "$work/runtime.apex" apex_payload.img > "$work/runtime.img"
+unzip -p "$work/art.apex" apex_payload.img > "$work/art.img"
+rdump "$work/runtime.img" /bin "$work/r"
+rdump "$work/runtime.img" /lib64 "$work/r"
+rdump "$work/art.img" /lib64 "$work/i"
+
+root=$out/root
+rm -rf "$root"
+mkdir -p "$root"
+put() { # $1 file on disk (a symlink's target is copied), $2 path in the tree
+  mkdir -p "$root/$(dirname "$2")"
+  cp -L "$1" "$root/$2"
+}
+for f in bin/linker64 lib64/bionic/libc.so lib64/bionic/libm.so lib64/bionic/libdl.so \
+    lib64/bionic/libdl_android.so; do
+  [[ -f $work/r/$f ]] || die "no $f in com.android.runtime"
+  put "$work/r/$f" "apex/com.android.runtime/$f"
+done
+put "$work/s/system/build.prop" system/build.prop
+mkdir -p "$root/system/etc"
+cp -rL "$work/s/system/etc/vintf" "$root/system/etc/"
+
+# Where the sandbox's linker finds a system library: bionic in the runtime
+# APEX, ICU in the ART APEX, the rest in /system/lib64.
+lib_path() {
+  case $1 in
+    libc.so|libm.so|libdl.so|libdl_android.so) echo "bionic"; return ;;
+  esac
+  if [[ -e $work/i/lib64/$1 ]]; then echo "$work/i/lib64/$1|apex/com.android.art/lib64/$1"
+  elif [[ -e $work/s/system/lib64/$1 ]]; then echo "$work/s/system/lib64/$1|system/lib64/$1"
+  fi
+}
+needed() { readelf -d "$1" 2>/dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
+
+declare -A PICKED=()
+queue=()
+while read -r n; do [[ -z $n || $n == \#* ]] || queue+=("$n"); done < "$seeds"
+queue+=(libdl_android.so ld-android.so)
+while ((${#queue[@]})); do
+  n=${queue[0]}; queue=("${queue[@]:1}")
+  [[ -n ${PICKED[$n]:-} ]] && continue
+  hit=$(lib_path "$n")
+  [[ -n $hit ]] || die "$n is not in the image"
+  PICKED[$n]=$hit
+  [[ $hit == bionic ]] && continue
+  put "${hit%%|*}" "${hit#*|}"
+  while read -r m; do [[ -n $m ]] && queue+=("$m"); done < <(needed "$root/${hit#*|}")
+done
+
+# Every library and the linker resolve inside the tree, as the phone's
+# loader will look for them.
+bad=()
+while read -r f; do
+  while read -r m; do
+    [[ -z $m ]] && continue
+    [[ -e $root/apex/com.android.runtime/lib64/bionic/$m || -e $root/apex/com.android.art/lib64/$m ||
+       -e $root/system/lib64/$m ]] || bad+=("${f#"$root"/} needs $m")
+  done < <(needed "$f")
+done < <(find "$root/system/lib64" "$root/apex" -type f)
+((${#bad[@]} == 0)) || die "unresolved: ${bad[*]}"
+
+echo "extract-runtime: $(find "$root" -type f | wc -l) files in $root" >&2

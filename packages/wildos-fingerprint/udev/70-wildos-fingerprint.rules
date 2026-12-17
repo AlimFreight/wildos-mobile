@@ -1,0 +1,22 @@
+# Links for the fingerprint sandbox (wildos-fp.service), whose device policy
+# names these paths. After 60-input-id.rules, which sets
+# ID_INPUT_TOUCHSCREEN.
+#
+# The UFS RPMB well-known LUN (49476, 0xC144) through the SCSI device's bsg
+# node: the kernel has no SCSI generic driver, and the bsg node is the only
+# raw path to it. Only this LUN gets a link; the sandbox sees no other.
+SUBSYSTEM=="bsg", KERNEL=="*:49476", SYMLINK+="wildos-fp/rpmb"
+# The panel's touchscreen, never a virtual one (the development bridge's
+# uinput touchscreen lives under /devices/virtual).
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", \
+  DEVPATH!="/devices/virtual/*", SYMLINK+="wildos-fp/touch"
+
+# The OnePlus 6T (wildos-fp-fajita.service): qseecomd's librpmb speaks to
+# the RPMB well-known LUN through its SCSI generic node (the kernel has sg
+# there), so that node alone gets a link; the sandbox gives it every sgN
+# name librpmb may try. A phone without sg makes no link.
+SUBSYSTEM=="scsi_generic", KERNELS=="*:49476", SYMLINK+="wildos-fp/rpmb-sg"
+# Its touchscreen by name too (Synaptics S3706, rmi4), in case input_id
+# does not mark the rmi4 device a touchscreen.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="*[Ss]ynaptics*", \
+  DEVPATH!="/devices/virtual/*", SYMLINK+="wildos-fp/touch"

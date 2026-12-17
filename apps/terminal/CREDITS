@@ -1,0 +1,19 @@
+Terminal for Wild OS
+Copyright (C) 2026 Wild OS
+Licence: GNU General Public License, version 3 or later (LICENSES/GPL-3.0-or-later.txt)
+
+It builds on:
+
+libvterm, Paul Evans (https://www.leonerd.org.uk/code/libvterm/), MIT
+  The terminal emulation: escape sequences, colours, the alternate screen
+  and reflow. Linked in statically from Debian's libvterm-dev 0.3.3.
+  Licence: LICENSES/MIT-libvterm.txt
+
+JetBrains Mono, JetBrains s.r.o. (https://github.com/JetBrains/JetBrainsMono)
+  The terminal's typeface, the NL (no ligatures) cut, as Debian packages it
+  in fonts-jetbrains-mono 2.304. Debian states its licence as Apache 2.0
+  (JetBrainsMono-copyright.txt, Apache-2.0.txt); upstream also publishes it
+  under the SIL Open Font License 1.1.
+
+The shell, ssh, ssh-keygen and every other program in the terminal are the
+phone's own, run inside the app's sandbox.

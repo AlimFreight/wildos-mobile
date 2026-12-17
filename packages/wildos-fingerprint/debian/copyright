@@ -1,0 +1,50 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wildos-fingerprint
+Comment: Ported from Omamobile (https://github.com/derekross/omamobile):
+ bionic/bridge/omamobile-fp-bridge.c and bionic/shim/omamobile-fp-shim.c
+ (fingerprint/), lib/wildos-fp-chroot (omamobile-fp-chroot),
+ lib/wildos-fp-ctl (omamobile-fp-ctl), lib/wildos-tipc-probe
+ (omamobile-tipc-probe), lib/props.conf, systemd/wildos-fprintd-resume
+ (omamobile-fprintd-resume), bionic/Makefile and the unit and PAM files,
+ adapted for Wild OS. The original licence text is in LICENSE.omamobile.
+ Google's fingerprint HAL and the other Android files the sandbox runs are
+ not part of this package: the owner extracts them from their own factory
+ image.
+
+Files: bionic/* lib/* systemd/* pam/* udev/* modprobe/* test/* LICENSE.omamobile
+Copyright: 2026 Derek Ross and Omamobile contributors
+           2026 Wild OS contributors
+License: MIT
+
+Files: bionic/bridge/fajita-fp-bridge.c lib/wildos-fp-fajita lib/wildos-fp-fajita-setup
+       lib/wildos-fp-exec lib/devices/fajita.conf lib/props-fajita.conf systemd/wildos-fp-fajita*
+Copyright: 2026 Wild OS contributors
+License: MIT
+Comment: fajita-fp-bridge.c takes its socket, protocol, UI state and
+ touchscreen code from Omamobile's omamobile-fp-bridge.c (2026 Derek Ross
+ and Omamobile contributors). OnePlus's and Qualcomm's files are not part
+ of this package: wildos-fp-fajita-setup copies them from the phone's own
+ partitions.
+
+Files: debian/* upstream.conf README.md
+Copyright: 2026 Wild OS contributors
+License: MIT
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.

@@ -1,0 +1,17 @@
+.clang_complete
+_build/
+wayland-*-protocol.*
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/phoc/
+debian/tmp
+debian/*.debhelper.log
+debian/*.substvars
+obj-*/
+po/messages.mo
+po/missing
+po/notexist
+po/phoc.pot
+subprojects/gmobile
+subprojects/wlroots

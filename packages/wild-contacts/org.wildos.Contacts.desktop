@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Contacts
+Comment=The people you call, text and email
+Exec=wild-contacts %f
+Icon=org.wildos.Contacts
+Terminal=false
+Categories=Office;ContactManagement;
+MimeType=text/vcard;text/x-vcard;text/directory;
+Keywords=people;phone;address book;vcard;
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait

@@ -1,0 +1,374 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="wild_surface_control_v1">
+  <copyright>
+    Copyright (C) 2026 Wild OS
+
+    SPDX-License-Identifier: GPL-3.0-or-later
+  </copyright>
+
+  <description summary="let the shell move, scale and clip live app windows">
+    The Wild OS shell animates app windows itself: the swipe home shrinks the
+    live window under the finger, app launch grows it out of the icon, and
+    recent apps shows every open window as a live card. To do that the shell
+    is given a control per app window (and per surface of its own) and sets
+    where and how the compositor draws it: position, scale, crop, opacity,
+    corner radius, visibility and stacking. The window keeps drawing into its
+    own buffers, so what the shell moves is the live window, not a picture
+    of it, and nothing is copied.
+
+    Changes are collected in a transaction and applied all at once, either
+    straight away or together with the next commit of one of the shell's own
+    surfaces, so the app window and the shell's own drawing move in the same
+    frame. The model is Android's: SurfaceControl leashes animated by the
+    launcher in transactions synchronised with its own frames.
+
+    The compositor only draws: it never animates on its own. A control that
+    is left alone keeps its last state until it is changed, reset or
+    destroyed. Destroying a control, or the client going away, gives the
+    window back to the compositor's normal layout.
+
+    Only the shell may bind this global. The compositor hides it from every
+    other client.
+  </description>
+
+  <interface name="wild_surface_control_manager_v1" version="2">
+    <description summary="hands out controls and transactions">
+      Coordinates are in the compositor's logical layout space (what
+      layer-shell and xdg-shell call surface-local units, before output
+      scale), with the origin at the top-left of the layout. A phone has one
+      output, so this is the screen.
+    </description>
+
+    <enum name="error">
+      <entry name="already_controlled" value="0"
+             summary="the window or surface already has a control"/>
+      <entry name="invalid_surface" value="1"
+             summary="the surface is not a layer surface of this client"/>
+      <entry name="invalid_toplevel" value="2"
+             summary="the toplevel handle is not a valid foreign toplevel"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Controls and transactions made from it stay valid.
+      </description>
+    </request>
+
+    <request name="get_toplevel_control">
+      <description summary="control an app window">
+        Makes a control for the app window behind a
+        zwlr_foreign_toplevel_handle_v1. If the window is already gone the
+        control is sent closed straight away.
+      </description>
+      <arg name="id" type="new_id" interface="wild_surface_control_v1"/>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"/>
+    </request>
+
+    <request name="get_layer_control">
+      <description summary="control one of the shell's own layer surfaces">
+        Makes a control for a layer surface that belongs to this client. It
+        can be used to move shell surfaces in the same transaction as app
+        windows, and as a reference for place_above.
+      </description>
+      <arg name="id" type="new_id" interface="wild_surface_control_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+
+    <request name="create_transaction">
+      <description summary="start collecting changes">
+        Changes set on a transaction take effect when it is applied, all in
+        the same frame.
+      </description>
+      <arg name="id" type="new_id" interface="wild_surface_transaction_v1"/>
+    </request>
+
+    <!-- Version 2: system gestures -->
+
+    <request name="get_edge_swipe" since="2">
+      <description summary="claim the side edges for Back">
+        Makes the object through which the shell receives swipes that start
+        at the left or right edge of the screen over an app window. Only one
+        can be active; a second one is sent cancel at once and stays inert.
+        See wild_edge_swipe_v1 for how touches are shared with the app.
+      </description>
+      <arg name="id" type="new_id" interface="wild_edge_swipe_v1"/>
+    </request>
+
+    <enum name="back_key" since="2">
+      <entry name="back" value="0" summary="XF86Back (Qt::Key_Back, GDK_KEY_Back)"/>
+      <entry name="escape" value="1" summary="Escape"/>
+    </enum>
+
+    <request name="send_back" since="2">
+      <description summary="deliver Back to an app window">
+        Presses and releases Back on the app window behind the toplevel
+        handle, or on the focused app window if it is null. The window gets
+        keyboard focus first if it does not have it.
+
+        Which key it gets follows Android's order (a dialog or menu closes
+        before the page goes back) using what the compositor can see: a
+        window with an open popup (menu, popover), or a dialog (a toplevel
+        with a parent), gets Escape, which every toolkit takes as close;
+        anything else gets XF86Back. The key used is reported in back_sent.
+        Nothing happens while the screen is off.
+      </description>
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1"
+           allow-null="true"/>
+    </request>
+
+    <event name="back_sent" since="2">
+      <description summary="which key send_back delivered">
+        Sent after each send_back. app_id is the app's id ("" if there was no
+        app window to send to, in which case nothing was sent).
+      </description>
+      <arg name="key" type="uint" enum="back_key"/>
+      <arg name="app_id" type="string"/>
+    </event>
+
+    <event name="wake_double_tap" since="2">
+      <description summary="the screen was double-tapped while off">
+        While every output is powered off (wlr-output-power-management), the
+        compositor keeps reading touch but gives no touch or pointer input to
+        any client. Two taps close together in place and time are reported
+        here, in layout coordinates of the second tap, so the shell can turn
+        the screen on. Whether that happens is the shell's call (the Tap to
+        wake setting); the compositor only reports it. Every bound manager
+        gets it.
+      </description>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+  </interface>
+
+  <interface name="wild_edge_swipe_v1" version="2">
+    <description summary="swipes in from the side edges, for Back">
+      Android's back gesture. A touch that starts within the claimed width
+      of the left or right edge, on an app window, goes to the app as usual.
+      If it then moves inwards by more than the touch slop (10 units) before
+      it moves vertically by that much, the compositor takes it: the app
+      gets wl_touch.cancel (a held mouse button is never shown to the app
+      at all), and the rest of the swipe comes here as begin, motion and end.
+      A tap, a long press or a vertical scroll that starts at the edge stays
+      the app's. Swipes that start on the shell's own surfaces (home, the
+      home bar, panels, the lock screen) are never taken.
+
+      The shell draws the arrow pill, decides the threshold, plays the haptic
+      tick and, on a release past it, calls send_back. Predictive back is the
+      shell moving the window with a toplevel control as usual.
+
+      Coordinates are layout coordinates, times are in milliseconds on the
+      input event clock.
+    </description>
+
+    <enum name="edge">
+      <entry name="left" value="1"/>
+      <entry name="right" value="2"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="give the edges back to apps"/>
+    </request>
+
+    <request name="set_widths">
+      <description summary="how wide each edge zone is">
+        Width of the zone along the left and the right edge in layout units.
+        0 turns that edge off. Both start at 0. Android's default is 24 dp.
+      </description>
+      <arg name="left" type="fixed"/>
+      <arg name="right" type="fixed"/>
+    </request>
+
+    <event name="begin">
+      <description summary="an edge swipe was taken from the app">
+        x and y are where the finger went down; a motion with the current
+        position follows straight away.
+      </description>
+      <arg name="edge" type="uint" enum="edge"/>
+      <arg name="time" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="toplevel_app_id" type="string" summary="the app window under the swipe"/>
+    </event>
+
+    <event name="motion">
+      <arg name="time" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <event name="end">
+      <description summary="the finger lifted">
+        The shell decides from the last position (and its own velocity
+        tracking) whether this was Back.
+      </description>
+      <arg name="time" type="uint"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </event>
+
+    <event name="cancel">
+      <description summary="the swipe ended without a decision">
+        Another finger came down, the screen went off, or the object is
+        inert. Treat it as a release before the threshold.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="wild_surface_control_v1" version="2">
+    <description summary="a handle on one window or surface">
+      A control starts in the identity state: drawn where the compositor
+      would draw it anyway, at full size and opacity, square corners, shown,
+      normal stacking.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="give the window back">
+        The window returns to the compositor's normal layout in the next
+        frame. Changes waiting in transactions that are not yet applied are
+        dropped for this control.
+      </description>
+    </request>
+
+    <event name="geometry">
+      <description summary="where the window sits when nothing is set">
+        The window's own rectangle in layout coordinates: where the
+        compositor draws its content in the identity state. Sent when the
+        control is made and whenever the rectangle changes (the app resized,
+        the screen rotated). Shell animations start from and land on this.
+      </description>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="closed">
+      <description summary="the window is gone">
+        The window or surface was destroyed. The control does nothing from
+        now on and should be destroyed.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="wild_surface_transaction_v1" version="2">
+    <description summary="changes that are applied together">
+      Each request sets one property of one control. Setting the same
+      property twice keeps the last value. A control that was destroyed or
+      closed before apply is skipped.
+    </description>
+
+    <enum name="error">
+      <entry name="invalid_value" value="0"
+             summary="a scale, size, opacity or radius was out of range"/>
+      <entry name="foreign_control" value="1"
+             summary="the control belongs to another client"/>
+    </enum>
+
+    <request name="destroy" type="destructor">
+      <description summary="discard the transaction without applying it"/>
+    </request>
+
+    <request name="set_position">
+      <description summary="where the window's content goes">
+        Puts the top-left corner of the window's content (of its crop, if
+        one is set) at x, y in layout coordinates.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+
+    <request name="set_scale">
+      <description summary="uniform scale about the top-left corner">
+        Scales the content by this factor around its top-left corner (the
+        point set_position places). 1 is the window's own size. Must be
+        greater than 0 and at most 4.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="scale" type="fixed"/>
+    </request>
+
+    <request name="set_crop">
+      <description summary="show only part of the window">
+        Keeps only this rectangle of the window, in the window's own
+        coordinates (0, 0 is the top-left of its geometry), before scaling.
+        Everything outside it, including popups and shadows, is not drawn.
+        A width or height of 0 removes the crop.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+    </request>
+
+    <request name="set_opacity">
+      <description summary="opacity from 0 to 1">
+        Multiplies the window's own alpha. 0 draws nothing but keeps the
+        window live (it still gets frame callbacks); use set_visible to stop
+        it drawing at all.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="opacity" type="fixed"/>
+    </request>
+
+    <request name="set_corner_radius">
+      <description summary="round the corners of what is drawn">
+        Radius in layout units, applied to the final rectangle on screen
+        (the crop, or the window's geometry, after scaling). 0 is square.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="radius" type="fixed"/>
+    </request>
+
+    <request name="set_visible">
+      <description summary="show or hide the window">
+        A hidden window is not drawn and gets no frame callbacks, so a
+        well-behaved app stops drawing too. A shown window is drawn even
+        where the compositor would otherwise skip it because it is covered,
+        which is what recent apps needs for its live cards.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="visible" type="uint"/>
+    </request>
+
+    <request name="place_above">
+      <description summary="draw a window directly above a shell surface">
+        Draws an app window straight after one of the shell's layer
+        surfaces, so the shell can put a live window over its own home
+        screen or recent apps background and still draw on top of it with a
+        later surface. Null puts the window back in its normal place among
+        the app windows. Only app window controls can be placed, and only
+        above a layer control.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+      <arg name="sibling" type="object" interface="wild_surface_control_v1" allow-null="true"/>
+    </request>
+
+    <request name="reset">
+      <description summary="back to the identity state">
+        Clears everything set on this control, in this transaction.
+      </description>
+      <arg name="control" type="object" interface="wild_surface_control_v1"/>
+    </request>
+
+    <request name="apply" type="destructor">
+      <description summary="apply the changes together">
+        Applies every change in the transaction in one frame and destroys
+        the transaction.
+
+        With sync_surface null the changes take effect at once and are on
+        screen in the next frame. With one of this client's surfaces they
+        take effect when that surface's next commit is applied, so the app
+        windows move in the same frame as the shell's own drawing for that
+        commit. Send apply before that commit. If the surface does not
+        commit within 100 ms the changes are applied anyway, so a shell that
+        had nothing to redraw cannot leave windows stuck.
+
+        Transactions waiting on the same surface are applied in the order
+        they were sent.
+      </description>
+      <arg name="sync_surface" type="object" interface="wl_surface" allow-null="true"/>
+    </request>
+  </interface>
+</protocol>

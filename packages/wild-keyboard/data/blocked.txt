@@ -1,0 +1,33 @@
+# Words the keyboard never offers on its own: they are still known (and so
+# never autocorrected away) when typed in full, but are not suggested,
+# predicted or used as a correction.
+fuck
+fucking
+fucked
+fucker
+fuckin
+motherfucker
+shit
+shitty
+bullshit
+cunt
+bitch
+bitches
+bastard
+dick
+cock
+pussy
+whore
+slut
+twat
+wanker
+prick
+asshole
+arsehole
+nigger
+nigga
+faggot
+fag
+retard
+retarded
+spastic

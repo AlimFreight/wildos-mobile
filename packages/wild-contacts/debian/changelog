@@ -1,0 +1,49 @@
+wild-contacts (0.1.6) trixie; urgency=medium
+
+  * Stays upright when the phone turns.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-contacts (0.1.5) trixie; urgency=medium
+
+  * No circular controls: buttons, keys and icon buttons are rounded
+    squares with the corner set by their size (Theme.cornerFor). Add contact and the icon buttons.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:40:06 +0000
+
+wild-contacts (0.1.4) trixie; urgency=medium
+
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-contacts (0.1.3) trixie; urgency=medium
+
+  * The Wild set app icon.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-contacts (0.1.2) trixie; urgency=medium
+
+  * Theme foundations from the build brief: flat accent fills on the accent
+    picked in Wallpaper and style, no shadows or gradients on controls, text
+    sizes on the Phone scale, the icon line rule.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-contacts (0.1.1) trixie; urgency=medium
+
+  * Favourites are a ScrollList: a few of them fit the width and no
+    longer slide about under a sideways drag.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:30:00 +0000
+
+wild-contacts (0.1.0) trixie; urgency=medium
+
+  * First version (D101): contacts with search and an A to Z index,
+    favourites, contact pages with call, text and email, adding, editing
+    and deleting, .vcf import and export, your own card with the lock
+    screen's emergency information, and CardDAV and CalDAV accounts.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:30:00 +0000

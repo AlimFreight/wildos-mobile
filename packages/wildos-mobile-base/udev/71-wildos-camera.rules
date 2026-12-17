@@ -1,0 +1,16 @@
+# Cameras answer to the pull-down's Camera switch, not to the seat: no
+# uaccess ACL and no video group, so a capture node is root's alone until
+# wild-privacy-guard names the phone's user in camera.env (the switch is on).
+# Runs after 70-uaccess.rules adds the tag and before 73-seat-late.rules
+# acts on it. Capture-only nodes are the cameras; codecs and metadata nodes
+# report other capabilities and keep their defaults.
+ACTION=="remove", GOTO="wildos_camera_end"
+SUBSYSTEM!="video4linux", GOTO="wildos_camera_end"
+ENV{ID_V4L_CAPABILITIES}!=":capture:", GOTO="wildos_camera_end"
+TAG-="uaccess", OWNER="root", GROUP="root", MODE="0600"
+# A value imported by an earlier event stays in udev's database; clear it
+# so a missing file (the guard not running) means root only.
+ENV{WILDOS_CAMERA_OWNER}=""
+IMPORT{file}="/run/wildos-privacy/camera.env"
+ENV{WILDOS_CAMERA_OWNER}=="?*", OWNER="$env{WILDOS_CAMERA_OWNER}"
+LABEL="wildos_camera_end"

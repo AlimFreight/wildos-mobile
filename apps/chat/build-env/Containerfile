@@ -1,0 +1,46 @@
+# What it takes to build Wild Chat's bundle: the Qt 6.8 the phone has, and
+# what TDLib needs to build (gperf for its generated tables, OpenSSL and zlib
+# headers; both libraries are on every phone already). Same pinned base as
+# tools/container, so two builds a month apart start from the same bytes.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      cmake \
+      curl \
+      dpkg-dev \
+      g++ \
+      git \
+      gperf \
+      libopus-dev \
+      libssl-dev \
+      make \
+      ninja-build \
+      openssl \
+      python3 \
+      qt6-base-dev \
+      qt6-declarative-dev \
+      qt6-multimedia-dev \
+      qt6-svg-dev \
+      zlib1g-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+
+# Only for rendering the app off the phone to compare with the boards
+# (WILD_CHAT_GRAB): the QML modules and the font the phone has.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      fonts-inter \
+      qml6-module-qtmultimedia \
+      qml6-module-qtqml-workerscript \
+      qml6-module-qtquick \
+      qml6-module-qtquick-effects \
+      qml6-module-qtquick-shapes \
+      qml6-module-qtquick-window \
+      qt6-svg-plugins \
+ && rm -rf /var/lib/apt/lists/*

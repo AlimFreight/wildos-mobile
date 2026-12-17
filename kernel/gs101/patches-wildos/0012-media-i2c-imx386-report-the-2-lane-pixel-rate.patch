@@ -1,0 +1,23 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: i2c: imx386: report the 2-lane pixel rate
+
+The Pixel 6 wires the IMX386 with two data lanes, and the driver runs it
+that way, but the pixel rate control was created at probe from four
+lanes (288 MHz) with that as its only allowed value. Setting the mode
+then tried to store the 2-lane rate (144 MHz), which the control
+refused, so it kept reporting twice the real rate. libcamera sized
+every frame from it: a frame it timed at 1/30 s took 1/15 s, so the
+ultra-wide ran at 15 fps and its exposure times read half the truth.
+
+---
+--- a/drivers/media/i2c/imx386.c
++++ b/drivers/media/i2c/imx386.c
+@@ -1001,7 +1001,7 @@
+ 		imx386->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+ 
+ 	/* pixel_rate = link_freq * 2 * nr_of_lanes / bits_per_sample */
+-	pixel_rate = IMX386_LINK_FREQ_DEFAULT * 2 * 4;
++	pixel_rate = IMX386_LINK_FREQ_DEFAULT * 2 * IMX386_DATA_LANES;
+ 	do_div(pixel_rate, 10);
+ 	/* By default, PIXEL_RATE is read only */
+ 	imx386->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &imx386_ctrl_ops,

@@ -1,0 +1,12 @@
+[Unit]
+Description=One PIN for the disk and the lock screen
+DefaultDependencies=no
+After=local-fs.target systemd-sysusers.service
+Before=greetd.service display-manager.service systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/update/pin-sync
+
+[Install]
+WantedBy=sysinit.target

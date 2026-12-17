@@ -1,0 +1,22 @@
+# Runtime power management: devices that can sleep when idle do so. Most
+# drivers default to "on" (never suspend) for compatibility with desktops.
+
+# PCI and platform devices with runtime PM support.
+ACTION=="add", SUBSYSTEM=="pci", ATTR{power/control}=="on", ATTR{power/control}="auto"
+
+# USB devices sleep after 2 s idle, except input devices (a keyboard or
+# mouse that sleeps loses its first key press or movement) and devices on
+# the blacklist from usb_modeswitch and friends, which have
+# ID_USB_AUTOSUSPEND=0 set before this rule.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_USB_AUTOSUSPEND}!="0", \
+    ATTR{bInterfaceClass}!="03", TEST=="power/control", \
+    ATTR{power/autosuspend_delay_ms}="2000", ATTR{power/control}="auto"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", \
+    ATTR{../power/control}="on"
+
+# SCSI hosts (UFS on many phones) and SATA links.
+ACTION=="add", SUBSYSTEM=="scsi_host", KERNEL=="host*", TEST=="link_power_management_policy", \
+    ATTR{link_power_management_policy}="med_power_with_dipm"
+
+# zram is RAM: no I/O scheduler work for it.
+ACTION=="add|change", KERNEL=="zram[0-9]*", ATTR{queue/scheduler}="none"

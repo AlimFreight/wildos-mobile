@@ -1,0 +1,18 @@
+#!/bin/sh
+# A new phone: wildos-data has just made the data partition with the PIN
+# the person chose. Seal its key with the chip now, so the next start opens
+# the disk with no PIN, rather than asking once more to enroll then. If the
+# chip cannot, the next start asks for the PIN and enrolls as before.
+PREREQ="wildos-data"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+[ -s /run/wildos/new-pin ] || exit 0
+DATA=$(awk '$1 == "data" { print $2; exit }' /cryptroot/crypttab 2>/dev/null)
+[ -n "$DATA" ] || exit 0
+CRYPTTAB_NAME=data CRYPTTAB_SOURCE="$DATA" CRYPTTAB_TRIED=0 \
+    WILD_KEYSEAL_PIN_FILE=/run/wildos/new-pin \
+    /usr/share/wild-keyseal/keyscript >/dev/null 2>&1
+exit 0

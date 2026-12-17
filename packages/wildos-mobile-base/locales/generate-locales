@@ -1,0 +1,34 @@
+#!/bin/sh
+# Turns on the phone's languages (locales.list) in /etc/locale.gen and
+# generates them. Run by the package's postinst, so the image build does it
+# with the system still writable. locale-gen rebuilds the whole archive, so
+# it only runs when a locale is missing from it.
+set -e
+
+list=/usr/share/wildos/locales.list
+gen=/etc/locale.gen
+[ -f "$list" ] || exit 0
+command -v locale-gen >/dev/null 2>&1 || exit 0
+[ -f "$gen" ] || : > "$gen"
+
+missing=0
+available="$(locale -a 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/utf-8/utf8/')"
+grep -v '^#' "$list" | while read -r name charset; do
+    [ -n "$name" ] || continue
+    if grep -q "^$name $charset\$" "$gen"; then
+        :
+    elif grep -q "^# *$name $charset\$" "$gen"; then
+        sed -i "s/^# *\($name $charset\)\$/\1/" "$gen"
+    else
+        echo "$name $charset" >> "$gen"
+    fi
+done
+
+for name in $(grep -v '^#' "$list" | cut -d' ' -f1); do
+    want="$(echo "$name" | tr '[:upper:]' '[:lower:]' | sed 's/utf-8/utf8/')"
+    echo "$available" | grep -qx "$want" || missing=1
+done
+
+if [ "$missing" = 1 ]; then
+    locale-gen
+fi

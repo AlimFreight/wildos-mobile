@@ -1,0 +1,26 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] scsi: ufs: qcom: run the OnePlus 6 and 6T at HS-G2
+
+At HS-G3 the link on these phones throws PA lane and DL errors under any
+load, and the host resets several times a gigabyte; reads still finish
+at about 200 MB/s. At HS-G2 they run clean at the same throughput,
+which is where 7.x kernels end up on these phones.
+---
+--- a/drivers/ufs/host/ufs-qcom.c	2026-12-04 16:43:46.951433700 +0000
++++ b/drivers/ufs/host/ufs-qcom.c	2026-12-04 16:43:47.009647600 +0000
+@@ -335,6 +335,15 @@
+ 	if (host->hw_ver.major >= 0x4)
+ 		return UFS_QCOM_MAX_GEAR(ufshcd_readl(hba, REG_UFS_PARAM0));
+ 
++	/*
++	 * The OnePlus 6 and 6T throw PHY errors at HS-G3 and reset the host
++	 * several times a gigabyte; at HS-G2 they run clean at the same
++	 * throughput, as newer kernels settle on by themselves.
++	 */
++	if (of_machine_is_compatible("oneplus,fajita") ||
++	    of_machine_is_compatible("oneplus,enchilada"))
++		return UFS_HS_G2;
++
+ 	/* Default is HS-G3 */
+ 	return UFS_HS_G3;
+ }

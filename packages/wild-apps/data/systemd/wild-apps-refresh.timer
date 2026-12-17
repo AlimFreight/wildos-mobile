@@ -1,0 +1,14 @@
+[Unit]
+Description=Check the app repositories once a day
+
+[Timer]
+OnCalendar=daily
+# A new random time for every check, so the time a phone checks says
+# nothing about which phone it is, and the repository sees no rush at
+# midnight.
+RandomizedDelaySec=24h
+FixedRandomDelay=false
+Persistent=true
+
+[Install]
+WantedBy=timers.target

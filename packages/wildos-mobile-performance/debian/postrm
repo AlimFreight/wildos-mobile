@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ]; then
+    for unit in man-db.timer e2scrub_all.timer e2scrub_reap.service dpkg-db-backup.timer; do
+        systemctl unmask "$unit" >/dev/null 2>&1 || true
+    done
+    rm -rf /var/lib/wildos-perfd
+fi
+
+#DEBHELPER#

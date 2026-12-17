@@ -1,0 +1,285 @@
+#!/usr/bin/python3
+"""Always-on VPN and "Block connections without VPN" (D88).
+
+The VPN app's choice lives in the person's ~/.config/wildos/vpn.conf,
+written by the app runtime's broker (apps cannot reach it):
+
+    [always-on]
+    uuid=<NetworkManager connection>
+    lockdown=true
+
+This script runs as root:
+  * from NetworkManager's dispatcher on every connection change, as
+    /usr/lib/NetworkManager/dispatcher.d/50-wildos-vpn-lockdown;
+  * from wildos-vpn-lockdown.path when the broker writes /run/wildos-vpn/apply;
+  * at boot (wildos-vpn-lockdown.service, before the network), to put back
+    the last rules before any interface comes up.
+
+It keeps its own nftables table, inet wildos_vpn, next to the base
+firewall's inet wildos (which only filters what comes in): a packet must
+pass both. With lockdown on, nothing leaves the phone except through the
+tunnel, to the VPN's own servers, DHCP and IPv6 neighbour discovery; the
+rules stay while the tunnel is down, which is the point. With any VPN up
+and no IPv6 inside it, IPv6 is kept off the other interfaces so it cannot
+go around the tunnel, as Bitmask's firewall does.
+
+Always-on: when a network comes up or the tunnel goes down, the connection
+is started again, after a pause that grows to a minute while it keeps failing.
+"""
+
+import ipaddress
+import os
+import pwd
+import re
+import subprocess
+import sys
+import time
+
+import dbus
+
+TABLE = "wildos_vpn"
+SAVED = "/var/lib/wildos/vpn-lockdown.nft"
+STATE = "/run/wildos-vpn/state"
+NM = "org.freedesktop.NetworkManager"
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def log(msg):
+    print("wildos-vpn-lockdown: " + msg, file=sys.stderr, flush=True)
+
+
+def read_conf(path):
+    values, group = {}, ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    group = line[1:-1]
+                elif "=" in line and group == "always-on":
+                    k, v = line.split("=", 1)
+                    values[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return values
+
+
+def nm_connection(uuid):
+    bus = dbus.SystemBus()
+    settings = dbus.Interface(bus.get_object(NM, "/org/freedesktop/NetworkManager/Settings"),
+                              NM + ".Settings")
+    path = settings.GetConnectionByUuid(uuid)
+    conn = dbus.Interface(bus.get_object(NM, path), NM + ".Settings.Connection")
+    return conn.GetSettings()
+
+
+def choice():
+    """The always-on connection, from the home of the user allowed to use it."""
+    for p in pwd.getpwall():
+        if p.pw_uid < 1000 or p.pw_uid >= 60000:
+            continue
+        conf = read_conf(os.path.join(p.pw_dir, ".config/wildos/vpn.conf"))
+        uuid = conf.get("uuid", "")
+        if not UUID_RE.match(uuid):
+            continue
+        try:
+            s = nm_connection(uuid)
+        except dbus.DBusException:
+            continue
+        perms = [str(x) for x in s.get("connection", {}).get("permissions", [])]
+        # Only a user the connection belongs to may make it always-on.
+        if perms and not any(x.split(":")[1] == p.pw_name for x in perms if x.count(":") >= 1):
+            continue
+        return uuid, conf.get("lockdown", "false").lower() == "true", s
+    return None, False, None
+
+
+def servers(s):
+    """(address, protocol, port) the tunnel itself must reach."""
+    out = []
+    ctype = str(s["connection"]["type"])
+    if ctype == "vpn":
+        remote = str(s.get("vpn", {}).get("data", {}).get("remote", ""))
+        for item in remote.split(","):
+            parts = item.strip().split(":")
+            if not parts[0]:
+                continue
+            port = parts[1] if len(parts) > 1 and parts[1] else "1194"
+            proto = "tcp" if len(parts) > 2 and parts[2].startswith("tcp") else "udp"
+            out.append((parts[0], proto, port))
+    elif ctype == "wireguard":
+        for peer in s.get("wireguard", {}).get("peers", []):
+            ep = str(peer.get("endpoint", ""))
+            m = re.match(r"^\[?([^\]]+?)\]?:(\d+)$", ep)
+            if m:
+                out.append((m.group(1), "udp", m.group(2)))
+    good = []
+    for host, proto, port in out:
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            # Names are pinned to addresses when a configuration is added;
+            # one that is not cannot be let through without letting DNS out.
+            log("skipping server %r: not an address" % host)
+            continue
+        if port.isdigit() and 0 < int(port) < 65536:
+            good.append((ip, proto, int(port)))
+    return good
+
+
+def global_ipv6(device):
+    """Whether the device has an IPv6 address that reaches past the link."""
+    r = subprocess.run(["nmcli", "-g", "IP6.ADDRESS", "device", "show", device],
+                       capture_output=True, text=True, check=False)
+    addrs = r.stdout.replace("\\", "").replace("|", " ").split()
+    return any(not a.lower().startswith("fe80") for a in addrs)
+
+
+def active_vpns():
+    """[(type, interface, has_ipv6)] for tunnels that are up."""
+    r = subprocess.run(["nmcli", "-t", "-f", "TYPE,DEVICE,STATE", "connection", "show", "--active"],
+                       capture_output=True, text=True, check=False)
+    rows = [line.split(":") for line in r.stdout.splitlines()]
+    # NetworkManager lists an OpenVPN connection under the network it runs
+    # over; its tunnel shows up as a connection of its own, of type tun.
+    tuns = [f[1] for f in rows if len(f) >= 3 and f[0] == "tun" and f[2] == "activated"]
+    out = []
+    for f in rows:
+        if len(f) < 3 or f[2] != "activated":
+            continue
+        if f[0] == "wireguard":
+            out.append(("wireguard", f[1], global_ipv6(f[1])))
+        elif f[0] == "vpn":
+            out.append(("vpn", "", any(global_ipv6(t) for t in tuns)))
+    return out
+
+
+def ruleset(lockdown, allowed, tunnels):
+    lines = ["table inet %s" % TABLE, "delete table inet %s" % TABLE, "table inet %s {" % TABLE]
+    # Only WireGuard names its own interface; an OpenVPN connection reports
+    # the network it runs over (wlan0), which must never be let through.
+    # OpenVPN's tun devices are allowed by name below.
+    names = sorted({dev for kind, dev, _ in tunnels if kind == "wireguard" and dev})
+    tun_match = "oifname { %s }" % ", ".join('"%s"' % n for n in names) if names else None
+    if lockdown:
+        lines += ["  chain output {",
+                  "    type filter hook output priority filter; policy drop;",
+                  "    oif lo accept"]
+        if tun_match:
+            lines.append("    %s accept" % tun_match)
+        lines.append('    oifname "tun*" accept')
+        for ip, proto, port in allowed:
+            fam = "ip" if ip.version == 4 else "ip6"
+            lines.append("    %s daddr %s %s dport %d accept" % (fam, ip, proto, port))
+        lines += ["    udp sport 68 udp dport 67 accept",
+                  "    udp sport 546 udp dport 547 accept",
+                  "    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept",
+                  "    reject with icmpx admin-prohibited",
+                  "  }",
+                  "  chain forward {",
+                  "    type filter hook forward priority filter; policy drop;",
+                  "  }"]
+    elif tunnels and not any(six for _, _, six in tunnels):
+        # A tunnel without IPv6: keep IPv6 from going around it.
+        lines += ["  chain output {",
+                  "    type filter hook output priority filter; policy accept;",
+                  "    meta nfproto ipv6 oif lo accept",
+                  "    icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept",
+                  "    udp sport 546 udp dport 547 accept",
+                  "    meta nfproto ipv6 ip6 daddr fe80::/10 accept",
+                  "    meta nfproto ipv6 reject with icmpx admin-prohibited",
+                  "  }"]
+    else:
+        return None
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def load(text):
+    os.makedirs(os.path.dirname(SAVED), exist_ok=True)
+    if text is None:
+        subprocess.run(["nft", "delete", "table", "inet", TABLE], capture_output=True, check=False)
+        try:
+            os.remove(SAVED)
+        except FileNotFoundError:
+            pass
+        return
+    r = subprocess.run(["nft", "-f", "-"], input=text, text=True, capture_output=True, check=False)
+    if r.returncode != 0:
+        log("nft refused the rules: " + r.stderr.strip())
+        return
+    # Only lockdown rules survive a restart; the IPv6 guard follows the tunnel.
+    if "policy drop" in text:
+        tmp = SAVED + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, SAVED)
+    elif os.path.exists(SAVED):
+        os.remove(SAVED)
+
+
+def reconnect(uuid):
+    """Starts the always-on tunnel again, waiting longer after each failure."""
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tries, last = 0, 0.0
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            tries, last = int(f.readline()), float(f.readline())
+    except (OSError, ValueError):
+        pass
+    wait = min(60, 5 * (2 ** min(tries, 4)))
+    left = wait - (time.time() - last)
+    if left > 0:
+        check_again(left)
+        return
+    with open(STATE, "w", encoding="utf-8") as f:
+        f.write("%d\n%f\n" % (tries + 1, time.time()))
+    subprocess.Popen(["nmcli", "--wait", "60", "connection", "up", uuid],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    # A failed start sends no event, so look again once it has had its chance.
+    check_again(75)
+
+
+def check_again(seconds):
+    """Runs this script again later, once: no event would wake it otherwise."""
+    subprocess.run(["systemd-run", "--quiet", "--collect", "--unit=wildos-vpn-lockdown-retry-%d" % int(time.time() + seconds),
+                    "--on-active=%ds" % max(1, int(seconds)), "/usr/lib/wildos-mobile/vpn-lockdown", "apply"],
+                   capture_output=True, check=False)
+
+
+def apply(event=None, iface=None):
+    uuid, lockdown, settings = choice()
+    tunnels = active_vpns()
+    allowed = servers(settings) if settings else []
+    load(ruleset(bool(uuid) and lockdown, allowed, tunnels))
+    if not uuid:
+        return
+    up = any(True for _ in tunnels)
+    if up:
+        try:
+            os.remove(STATE)
+        except FileNotFoundError:
+            pass
+    elif event in (None, "up", "vpn-down", "connectivity-change", "dhcp4-change", "apply"):
+        reconnect(uuid)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "boot":
+        # Before any interface is up: the last lockdown rules, if any.
+        if os.path.exists(SAVED):
+            subprocess.run(["nft", "-f", SAVED], check=False)
+        return 0
+    if args and args[0] == "apply":
+        apply("apply")
+        return 0
+    # NetworkManager's dispatcher: INTERFACE ACTION
+    iface, action = (args + ["", ""])[:2]
+    if action in ("up", "down", "vpn-up", "vpn-down", "connectivity-change", "dhcp4-change", "reapply"):
+        apply(action, iface)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

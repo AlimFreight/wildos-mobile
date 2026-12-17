@@ -1,0 +1,202 @@
+From: Wild OS
+Subject: [PATCH] drm/panel: s6e3fc2x01: high brightness mode for the fingerprint sensor
+
+The OnePlus 6T's optical fingerprint sensor images the finger by the
+panel's own light, and OxygenOS drives the panel to full HBM for as long
+as a finger is down. Add an hbm sysfs switch on the panel device that
+sends OnePlus's DSI_CMD_SET_HBM_ON_5 sequence on 1, and on 0 clears HBM
+and sends the current backlight level again. Backlight writes are held
+back while HBM is on, as OnePlus's dsi_panel_update_backlight does, so a
+brightness change mid capture cannot dim the sensor's light.
+
+---
+ drivers/gpu/drm/panel/panel-samsung-s6e3fc2x01.c | 138 +++++++++++++++++++++++
+ 1 file changed, 138 insertions(+)
+
+diff --git a/drivers/gpu/drm/panel/panel-samsung-s6e3fc2x01.c b/drivers/gpu/drm/panel/panel-samsung-s6e3fc2x01.c
+index e63080204..f6759660e 100644
+--- a/drivers/gpu/drm/panel/panel-samsung-s6e3fc2x01.c
++++ b/drivers/gpu/drm/panel/panel-samsung-s6e3fc2x01.c
+@@ -27,6 +27,9 @@ struct samsung_s6e3fc2x01 {
+ 	struct mipi_dsi_device *dsi;
+ 	struct regulator_bulk_data *supplies;
+ 	struct gpio_desc *reset_gpio;
++	/* Serialises the HBM switch against backlight writes to 0x51. */
++	struct mutex hbm_lock;
++	bool hbm;
+ };
+ 
+ static const struct regulator_bulk_data s6e3fc2x01_supplies[] = {
+@@ -200,6 +203,15 @@ static int s6e3fc2x01_disable(struct drm_panel *panel)
+ {
+ 	struct samsung_s6e3fc2x01 *ctx = to_samsung_s6e3fc2x01(panel);
+ 
++	/*
++	 * As OnePlus's dsi_panel_disable does: the next prepare runs the
++	 * init sequence, which writes 0x53 back to 0x20, so the panel always
++	 * comes back out of HBM.
++	 */
++	mutex_lock(&ctx->hbm_lock);
++	ctx->hbm = false;
++	mutex_unlock(&ctx->hbm_lock);
++
+ 	s6e3fc2x01_off(ctx);
+ 
+ 	return 0;
+@@ -267,9 +279,21 @@ static const struct drm_panel_funcs samsung_s6e3fc2x01_panel_funcs = {
+ static int s6e3fc2x01_panel_bl_update_status(struct backlight_device *bl)
+ {
+ 	struct mipi_dsi_device *dsi = bl_get_data(bl);
++	struct samsung_s6e3fc2x01 *ctx = mipi_dsi_get_drvdata(dsi);
+ 	u16 brightness = backlight_get_brightness(bl);
+ 	int err;
+ 
++	guard(mutex)(&ctx->hbm_lock);
++
++	/*
++	 * In HBM 0x51 scales the HBM range, so a normal level written now
++	 * would dim the light the fingerprint sensor is imaging by. OnePlus
++	 * drops these writes too (HBM_flag in dsi_panel_update_backlight);
++	 * the level stays in bl->props and is sent when HBM ends.
++	 */
++	if (ctx->hbm)
++		return 0;
++
+ 	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+ 
+ 	err = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+@@ -285,6 +309,115 @@ static const struct backlight_ops s6e3fc2x01_panel_bl_ops = {
+ 	.update_status = s6e3fc2x01_panel_bl_update_status,
+ };
+ 
++/*
++ * The optical fingerprint sensor images the finger by the panel's own
++ * light, which at normal brightness is too dim to capture. OxygenOS
++ * switches the panel to full HBM while a finger is down: the bytes are
++ * OnePlus's qcom,mdss-dsi-panel-hbm-on-command-5 (DSI_CMD_SET_HBM_ON_5)
++ * from dsi-panel-samsung_s6e3fc2x01.dtsi, branch oneplus/SDM845_R_11.0,
++ * sent in HS mode as OnePlus's dsi_panel.c sends every HBM set.
++ */
++static int s6e3fc2x01_hbm_on(struct samsung_s6e3fc2x01 *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++
++	/*
++	 * OnePlus's "ELVSS OFF": B7 byte 8 is 0x92 with the brightness
++	 * dimming ramp on and 0x12 with it off (hbm-diming-on/off-command),
++	 * so the jump to HBM lands at once instead of fading in under the
++	 * finger while the sensor is already capturing.
++	 */
++	s6e3fc2x01_test_key_on_lvl2(&dsi_ctx);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb0, 0x08);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb7, 0x12);
++	s6e3fc2x01_test_key_off_lvl2(&dsi_ctx);
++
++	/*
++	 * "DLY OFF" and "DLY ON" bracket the switch with a different B7
++	 * delay setting. OnePlus waits 0x22 (34) ms, two frames at 60 Hz,
++	 * for it to latch before turning HBM on, and 0x0e (14) ms after.
++	 */
++	s6e3fc2x01_test_key_on_lvl2(&dsi_ctx);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb7, 0x00, 0x01, 0x5b);
++	s6e3fc2x01_test_key_off_lvl2(&dsi_ctx);
++	mipi_dsi_msleep(&dsi_ctx, 34);
++
++	/* 0x53 0xe0 is BCTRL plus the HBM bits; 0x3ff is the top of HBM. */
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0xe0);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
++				     0x03, 0xff);
++	mipi_dsi_msleep(&dsi_ctx, 14);
++
++	s6e3fc2x01_test_key_on_lvl2(&dsi_ctx);
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, 0xb7, 0x00, 0x01, 0x53);
++	s6e3fc2x01_test_key_off_lvl2(&dsi_ctx);
++
++	return dsi_ctx.accum_err;
++}
++
++/*
++ * OnePlus's hbm-off-command is 0x53 0x20 alone; its driver then sends
++ * the current backlight level again, since 0x51 still holds the HBM
++ * maximum and would otherwise come out as full normal brightness.
++ */
++static int s6e3fc2x01_hbm_off(struct samsung_s6e3fc2x01 *ctx)
++{
++	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
++	u16 brightness = backlight_get_brightness(ctx->panel.backlight);
++	u8 level[] = { MIPI_DCS_SET_DISPLAY_BRIGHTNESS,
++		       brightness >> 8, brightness & 0xff };
++
++	mipi_dsi_dcs_write_seq_multi(&dsi_ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x20);
++	mipi_dsi_dcs_write_buffer_multi(&dsi_ctx, level, sizeof(level));
++
++	return dsi_ctx.accum_err;
++}
++
++static ssize_t hbm_show(struct device *dev, struct device_attribute *attr,
++			char *buf)
++{
++	struct samsung_s6e3fc2x01 *ctx = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", ctx->hbm);
++}
++
++static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
++			 const char *buf, size_t count)
++{
++	struct samsung_s6e3fc2x01 *ctx = dev_get_drvdata(dev);
++	bool on;
++	int ret;
++
++	ret = kstrtobool(buf, &on);
++	if (ret)
++		return ret;
++
++	guard(mutex)(&ctx->hbm_lock);
++
++	/* Commands to a panel in sleep are lost, and init resets 0x53. */
++	if (!ctx->panel.enabled)
++		return -EBUSY;
++	/* Off is always sent, so a half-applied on can be undone. */
++	if (on && ctx->hbm)
++		return count;
++
++	ctx->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
++	ret = on ? s6e3fc2x01_hbm_on(ctx) : s6e3fc2x01_hbm_off(ctx);
++	ctx->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
++	if (ret < 0)
++		return ret;
++
++	ctx->hbm = on;
++	return count;
++}
++static DEVICE_ATTR_RW(hbm);
++
++static struct attribute *s6e3fc2x01_attrs[] = {
++	&dev_attr_hbm.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(s6e3fc2x01);
++
+ static struct backlight_device *
+ s6e3fc2x01_create_backlight(struct mipi_dsi_device *dsi)
+ {
+@@ -325,6 +458,10 @@ static int s6e3fc2x01_probe(struct mipi_dsi_device *dsi)
+ 		return dev_err_probe(dev, PTR_ERR(ctx->reset_gpio),
+ 				     "Failed to get reset-gpios\n");
+ 
++	ret = devm_mutex_init(dev, &ctx->hbm_lock);
++	if (ret)
++		return ret;
++
+ 	ctx->dsi = dsi;
+ 	mipi_dsi_set_drvdata(dsi, ctx);
+ 
+@@ -376,6 +513,7 @@ static struct mipi_dsi_driver s6e3fc2x01_driver = {
+ 	.driver = {
+ 		.name = "panel-samsung-s6e3fc2x01",
+ 		.of_match_table = s6e3fc2x01_of_match,
++		.dev_groups = s6e3fc2x01_groups,
+ 	},
+ };
+ module_mipi_dsi_driver(s6e3fc2x01_driver);

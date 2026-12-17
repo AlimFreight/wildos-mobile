@@ -1,0 +1,6 @@
+# Debian's backports from upstream (libssc 0.4.4-2.1), against 100% CPU use
+# while the sensor server is missing.
+sensor-Remove-trailing-whitespace.patch
+sensor-Use-g_clear_signal_handler.patch
+sensor-Give-up-when-server-never-becomes-available.patch
+0001-build-without-the-mock-server-and-tests.patch

@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # man-db indexes manual pages this package keeps off the phone, and
+    # e2scrub only checks ext4 on LVM, which Wild OS does not use. Both run
+    # on timers that would wake the phone for nothing. dpkg-db-backup keeps
+    # a daily copy of the package database that the update snapshots cover.
+    for unit in man-db.timer e2scrub_all.timer e2scrub_reap.service dpkg-db-backup.timer; do
+        systemctl mask "$unit" >/dev/null 2>&1 || true
+    done
+    if [ -d /run/systemd/system ]; then
+        sysctl -q -p /usr/lib/sysctl.d/60-wildos-performance.conf || true
+        udevadm control --reload || true
+        systemctl daemon-reload || true
+        systemctl start systemd-zram-setup@zram0.service >/dev/null 2>&1 || true
+        systemctl restart systemd-journald.service || true
+    fi
+fi
+
+#DEBHELPER#

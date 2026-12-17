@@ -1,0 +1,9 @@
+mesa (25.0.7-2+deb13u1+wildos1) trixie; urgency=medium
+
+  * Wild OS, for the Pixel 6: the gs101 Mali-G78 in panfrost
+    (gs101-g78.patch), with tile CRCs off for it. Built for the phone
+    only: panfrost, llvmpipe and softpipe, Vulkan panfrost and lavapipe,
+    and only the runtime packages the image installs.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 10:00:00 +0000
+

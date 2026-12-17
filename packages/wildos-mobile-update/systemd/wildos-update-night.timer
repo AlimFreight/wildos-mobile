@@ -1,0 +1,11 @@
+[Unit]
+Description=Install a Wild OS update overnight on the charger
+
+# Every half hour from 01:00 to 05:00: the job itself acts only when the
+# setting is on, the phone is charging and its screen is off.
+[Timer]
+OnCalendar=*-*-* 01..04:00,30
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

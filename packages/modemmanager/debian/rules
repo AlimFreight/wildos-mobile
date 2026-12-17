@@ -1,0 +1,46 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+DEB_HOST_MULTIARCH ?= $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
+
+# Debian's options, cut to what the phones need: no GObject introspection,
+# Vala bindings or API documentation. QMI and QRTR are on for the OnePlus
+# 6T's modem (the qcom-soc plugin, against our libqmi git snapshot); the
+# Shannon plugin (patches/0003) is on for the Pixel 6. Suspend and resume
+# handling as pixel6-mainline-nura builds it.
+CONFIG_ARGS = \
+	-Dqmi=true \
+	-Dqrtr=true \
+	-Dsystemd_suspend_resume=true \
+	-Ddbus_policy_dir=/usr/share/dbus-1/system.d \
+	-Dpolkit=permissive \
+	-Dgtk_doc=false \
+	-Dintrospection=false \
+	-Dvapi=false \
+	-Dplugin_shannon=enabled
+
+%:
+	dh $@ --sourcedirectory=src --builddirectory=_build --buildsystem=meson
+
+# Although meson is the build system, autotools files are still present,
+# leading dh_autoreconf to run anyway, which is useless.
+override_dh_autoreconf:
+
+# The source is fetched fresh for every build (upstream.conf), so the
+# patches are applied here; the stamp keeps a second configure from applying
+# them twice.
+override_dh_auto_configure:
+	[ -e src/.wildos-patched ] || { \
+		sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+			patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+		done && touch src/.wildos-patched; }
+	dh_auto_configure -- $(CONFIG_ARGS)
+
+# The tests start a D-Bus daemon and the built ModemManager: not under a
+# cross build.
+override_dh_auto_test:
+
+override_dh_install:
+	rm -rf $(CURDIR)/debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/ModemManager/fcc-unlock.d
+	dh_install

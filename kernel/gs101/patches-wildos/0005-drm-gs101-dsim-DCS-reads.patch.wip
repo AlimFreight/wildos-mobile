@@ -1,0 +1,152 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] drm/gs101: dsim: DCS reads
+
+The host refused every transfer with a read, so a panel driver could not
+ask the panel anything. The s6e3fc3 needs a read for its local HBM gamma
+(the fingerprint circle). Reads go out with bus turnaround and the answer
+is taken from the RX FIFO, as Google's gs101 DSIM code does.
+---
+--- a/drivers/gpu/drm/gs101/gs101_dsim.c	2026-11-24 09:55:20.444801189 +0000
++++ b/drivers/gpu/drm/gs101/gs101_dsim.c	2026-11-24 09:55:20.445650023 +0000
+@@ -57,6 +57,8 @@
+ #include <drm/drm_mipi_dsi.h>
+ #include <drm/drm_print.h>
+ 
++#include <video/mipi_display.h>
++
+ #include "gs101_drm.h"
+ 
+ #define DRIVER_NAME "gs101-dsim"
+@@ -86,12 +88,16 @@
+ #define  INTSRC_SFR_PL_FIFO_EMPTY	BIT(29)
+ #define  INTSRC_SFR_PH_FIFO_EMPTY	BIT(28)
+ #define  INTSRC_SFR_PH_FIFO_OVERFLOW	BIT(27)
++#define  INTSRC_RX_DATA_DONE		BIT(18)
+ #define DSIM_PKTHDR		0x0058
++#define DSIM_RXFIFO		0x0060
++#define  PKTHDR_BTA_TYPE(x)		((x) << 24)
+ #define  PKTHDR_DATA1(x)		((x) << 16)
+ #define  PKTHDR_DATA0(x)		((x) << 8)
+ #define  PKTHDR_ID(x)			((x) << 0)
+ #define DSIM_PAYLOAD		0x005c
+ #define DSIM_FIFOCTRL		0x0068
++#define  FIFOCTRL_EMPTY_RX		BIT(12)
+ #define  FIFOCTRL_FULL_PH_SFR		BIT(11)
+ #define  FIFOCTRL_FULL_PL_SFR		BIT(9)
+ 
+@@ -189,6 +195,74 @@
+ 				  !(val & FIFOCTRL_FULL_PH_SFR), 10, 20000);
+ }
+ 
++/*
++ * A read: the request went out with bus turnaround, the panel's answer
++ * lands in the RX FIFO. Short responses carry their one or two bytes in
++ * the header word; long ones give a byte count, then the payload words.
++ */
++static ssize_t gs101_dsim_read_response(struct gs101_dsim *dsim,
++					const struct mipi_dsi_msg *msg)
++{
++	u8 *rx = msg->rx_buf;
++	size_t want = msg->rx_len, got = 0;
++	u32 hdr, val, fifo;
++	int ret;
++
++	ret = readl_poll_timeout(dsim->regs + DSIM_INTSRC, val,
++				 val & INTSRC_RX_DATA_DONE, 10, 20000);
++	if (ret) {
++		dev_err(dsim->dev, "DSIM%u: no read response, INTSRC %#010x\n",
++			dsim->id, val);
++		return ret;
++	}
++	writel(INTSRC_RX_DATA_DONE, dsim->regs + DSIM_INTSRC);
++
++	hdr = readl(dsim->regs + DSIM_RXFIFO);
++	switch (hdr & 0x3f) {
++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_2BYTE:
++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_2BYTE:
++		if (want)
++			rx[got++] = (hdr >> 8) & 0xff;
++		if (want > 1)
++			rx[got++] = (hdr >> 16) & 0xff;
++		break;
++	case MIPI_DSI_RX_GENERIC_SHORT_READ_RESPONSE_1BYTE:
++	case MIPI_DSI_RX_DCS_SHORT_READ_RESPONSE_1BYTE:
++		if (want)
++			rx[got++] = (hdr >> 8) & 0xff;
++		break;
++	case MIPI_DSI_RX_GENERIC_LONG_READ_RESPONSE:
++	case MIPI_DSI_RX_DCS_LONG_READ_RESPONSE: {
++		size_t len = (hdr >> 8) & 0xffff, i;
++
++		for (i = 0; i < len; i += 4) {
++			size_t j;
++
++			val = readl(dsim->regs + DSIM_RXFIFO);
++			for (j = 0; j < 4 && i + j < len; j++)
++				if (got < want)
++					rx[got++] = (val >> (8 * j)) & 0xff;
++		}
++		break;
++	}
++	case MIPI_DSI_RX_ACKNOWLEDGE_AND_ERROR_REPORT:
++		dev_err(dsim->dev, "DSIM%u: panel reported error %#06x\n",
++			dsim->id, (hdr >> 8) & 0xffff);
++		ret = -EIO;
++		break;
++	default:
++		dev_err(dsim->dev, "DSIM%u: unexpected read response %#010x\n",
++			dsim->id, hdr);
++		ret = -EIO;
++	}
++
++	/* Leave nothing behind for the next read. */
++	while (!(readl(dsim->regs + DSIM_FIFOCTRL) & FIFOCTRL_EMPTY_RX))
++		readl(dsim->regs + DSIM_RXFIFO);
++
++	return ret ? ret : got;
++}
++
+ static ssize_t gs101_dsim_host_transfer(struct mipi_dsi_host *host,
+ 					const struct mipi_dsi_msg *msg)
+ {
+@@ -201,9 +275,6 @@
+ 	u32 val;
+ 	int ret;
+ 
+-	if (msg->rx_len || msg->rx_buf)
+-		return -EOPNOTSUPP;
+-
+ 	ret = mipi_dsi_create_packet(&packet, msg);
+ 	if (ret)
+ 		return ret;
+@@ -212,7 +283,8 @@
+ 	writel(escmode | ESCMODE_CMD_LPDT, dsim->regs + DSIM_ESCMODE);
+ 
+ 	writel(INTSRC_SFR_PH_FIFO_EMPTY | INTSRC_SFR_PL_FIFO_EMPTY |
+-	       INTSRC_SFR_PH_FIFO_OVERFLOW, dsim->regs + DSIM_INTSRC);
++	       INTSRC_SFR_PH_FIFO_OVERFLOW | INTSRC_RX_DATA_DONE,
++	       dsim->regs + DSIM_INTSRC);
+ 
+ 	tx = packet.payload;
+ 	for (i = 0; i < packet.payload_length; i += 4) {
+@@ -236,7 +308,8 @@
+ 	if (ret)
+ 		goto out;
+ 
+-	writel(PKTHDR_ID(packet.header[0]) | PKTHDR_DATA0(packet.header[1]) |
++	writel(PKTHDR_BTA_TYPE(msg->rx_len ? 1 : 0) |
++	       PKTHDR_ID(packet.header[0]) | PKTHDR_DATA0(packet.header[1]) |
+ 	       PKTHDR_DATA1(packet.header[2]), dsim->regs + DSIM_PKTHDR);
+ 
+ 	ret = readl_poll_timeout(dsim->regs + DSIM_INTSRC, val,
+@@ -249,7 +322,9 @@
+ 	escmode = readl(dsim->regs + DSIM_ESCMODE);
+ 	writel(escmode & ~ESCMODE_CMD_LPDT, dsim->regs + DSIM_ESCMODE);
+ 
+-	return ret ? ret : msg->tx_len;
++	if (ret < 0)
++		return ret;
++	return msg->rx_len ? ret : msg->tx_len;
+ }
+ 
+ static const struct mipi_dsi_host_ops gs101_dsim_host_ops = {

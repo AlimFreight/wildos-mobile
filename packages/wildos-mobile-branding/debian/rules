@@ -1,0 +1,44 @@
+#!/usr/bin/make -f
+PKG = debian/wildos-mobile-branding
+THEME = $(PKG)/usr/share/plymouth/themes/wildos
+FONTS = $(PKG)/usr/share/fonts/truetype/wildos
+# The frames on either side of Plymouth (render-boot.py --boot-assets).
+BOOT = $(PKG)/usr/share/wildos/boot
+
+# Screen widths the animation is rendered for: the x86 preview, QEMU and
+# the OnePlus 6/6T.
+WIDTHS = 440 720 1080
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	sh tools/build-theme.sh _theme $(WIDTHS)
+	python3 tools/render-boot.py --boot-assets _boot wallpapers/ember.jpg $(WIDTHS)
+
+override_dh_auto_install:
+	install -d $(THEME)
+	cp -r _theme/. $(THEME)/
+	install -d $(BOOT)
+	install -m 0644 _boot/* $(BOOT)/
+	install -d $(FONTS)
+	install -m 0644 "fonts/AlbertSans[wght].ttf" $(FONTS)/AlbertSans-Variable.ttf
+	install -m 0644 fonts/OFL-AlbertSans.txt $(FONTS)/OFL-AlbertSans.txt
+	# Fixed weights for what cannot use the variable font (wild-unlock's
+	# LVGL): big numbers 300, body 400, buttons 480, titles 550 (the brief's
+	# type scale).
+	for w in 300 400 480 550; do \
+		python3 -m fontTools.varLib.instancer -q "fonts/AlbertSans[wght].ttf" wght=$$w \
+			-o $(FONTS)/AlbertSans-$$w.ttf; \
+	done
+	install -D -m 0644 fastfetch/wildos.txt $(PKG)/usr/share/wildos/fastfetch/wildos.txt
+	install -D -m 0644 fastfetch/config.jsonc $(PKG)/etc/xdg/fastfetch/config.jsonc
+	install -D -m 0644 wallpapers/ember.jpg $(PKG)/usr/share/backgrounds/wildos/ember.jpg
+	for w in silk nebula dusk copper amber lagoon iris meadow; do \
+		install -D -m 0644 wallpapers/$$w.jpg $(PKG)/usr/share/backgrounds/wildos/$$w.jpg; \
+	done
+
+override_dh_auto_clean:
+	rm -rf _theme _boot
+
+override_dh_auto_test:

@@ -1,0 +1,19 @@
+[Unit]
+Description=Battery Saver: CPU caps and slower writeback in the power-saver profile
+Documentation=file:///usr/lib/wildos-mobile/wildos-power-profile
+Wants=power-profiles-daemon.service
+After=power-profiles-daemon.service dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/wildos-mobile/wildos-power-profile
+# Out of power-saver the phone runs uncapped, whatever stopped this.
+ExecStopPost=/usr/lib/wildos-mobile/wildos-power-profile apply balanced
+Restart=on-failure
+RestartSec=2
+ProtectHome=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

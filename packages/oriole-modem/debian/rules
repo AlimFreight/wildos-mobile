@@ -1,0 +1,31 @@
+#!/usr/bin/make -f
+
+include /usr/share/dpkg/architecture.mk
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) -C src CC=$(DEB_HOST_GNU_TYPE)-gcc wild-cbd
+
+override_dh_auto_install:
+	install -Dm755 src/wild-cbd debian/oriole-modem/usr/bin/wild-cbd
+	install -Dm644 conf/handover.conf debian/oriole-modem/usr/lib/oriole-modem/handover.conf
+	install -Dm644 src/NOTICE debian/oriole-modem/usr/share/doc/oriole-modem/NOTICE
+	install -Dm755 files/oriole-rfsd debian/oriole-modem/usr/libexec/oriole-rfsd
+	install -Dm644 -t debian/oriole-modem/usr/lib/systemd/system \
+		files/oriole-modem-rfsd.service files/oriole-modem-cp.service \
+		files/run-oriole-efs.mount files/run-oriole-modem.mount \
+		files/run-oriole-modem_userdata.mount files/run-oriole-persist.mount
+	install -Dm644 files/oriole-modem.tmpfiles debian/oriole-modem/usr/lib/tmpfiles.d/oriole-modem.conf
+	install -Dm644 files/shannon.conf debian/oriole-modem/etc/ModemManager/shannon.conf
+
+override_dh_auto_clean:
+	rm -f src/wild-cbd
+
+# The CP boots with the phone (oriole-modem-cp pulls in rfsd), but not
+# from a package install in the image build or on a running phone.
+override_dh_installsystemd:
+	dh_installsystemd --no-start oriole-modem-cp.service

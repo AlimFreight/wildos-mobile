@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "org.wildos.Authenticator",
+  "name": "Authenticator",
+  "summary": "Sign-in codes for your accounts, locked on this phone",
+  "categories": ["Privacy and security"],
+  "description": [
+    "The six-digit codes sites ask for when you sign in, for every account that offers an authenticator app. Add one by pasting the link under a site's QR code, or bring all of yours over from Aegis, andOTP, 2FAS or Google Authenticator.",
+    "Your codes are kept in an encrypted vault in Aegis' open format, locked with a password only you know. It has no internet access at all: nothing about your accounts can leave the phone unless you export it.",
+    "Based on the work of Aegis Authenticator (Beem Development) and KDE Keysmith."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.1",
+  "versionCode": 2,
+  "platform": 1,
+  "exec": "bin/wild-authenticator",
+  "icon": "share/icon.svg",
+  "permissions": ["files:documents"],
+  "uses": {
+    "files:documents": "To import backups from other authenticator apps and keep your encrypted backups where you can copy them off the phone"
+  }
+}

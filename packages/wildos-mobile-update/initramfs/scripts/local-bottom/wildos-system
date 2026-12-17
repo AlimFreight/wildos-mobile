@@ -1,0 +1,171 @@
+#!/bin/sh
+# Puts the running system together on top of the data partition, which
+# initramfs-tools has just mounted as the root (docs/updates.md):
+#
+#   /usr   the slot's system image, read-only, checked by dm-verity against
+#          the hash on the kernel command line (which the bootloader checked
+#          with the boot image)
+#   /etc   the image's defaults (/usr/share/factory/etc) with this phone's
+#          own changes over them, kept on the data partition
+#   /var, /home, /root   the phone's state, on the data partition, started
+#          from the image's factory copies on first start
+#
+# Development images (wildos.dev=1 in their boot image) get a writable /usr
+# for tools/emu.sh deploy: the system image with an overlay that belongs to
+# this version and slot only.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /scripts/functions
+
+usrhash=""
+usrsize=""
+suffix=""
+vbmeta=""
+dev=0
+for x in $(cat /proc/cmdline); do
+    case "$x" in
+        wildos.usrhash=*) usrhash=${x#wildos.usrhash=} ;;
+        wildos.usrsize=*) usrsize=${x#wildos.usrsize=} ;;
+        androidboot.slot_suffix=*) suffix=${x#androidboot.slot_suffix=} ;;
+        androidboot.vbmeta.device=PARTUUID=*) vbmeta=${x#androidboot.vbmeta.device=PARTUUID=} ;;
+        wildos.dev=1) dev=1 ;;
+    esac
+done
+# The 6T's bootloader appends more than the kernel keeps and the slot
+# suffix, its last word, is cut off; its vbmeta.device, earlier, names the
+# started slot's vbmeta partition. Guessing slot a instead would check slot
+# b's system against a's hash after every update, and fail.
+if [ -z "$suffix" ] && [ -n "$vbmeta" ]; then
+    i=0
+    while [ ! -e "/dev/disk/by-partuuid/$vbmeta" ] && [ $i -lt 300 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    node=$(readlink -f "/dev/disk/by-partuuid/$vbmeta")
+    for s in a b; do
+        [ "$(readlink -f "/dev/disk/by-partlabel/vbmeta_$s")" = "$node" ] && suffix=_$s
+    done
+fi
+# Tensor's bootloader (Pixel 6) passes no slot to a kernel U-Boot starts,
+# but marks the slot it started active in devinfo, and moves the mark when
+# it falls back (lib/slot, "devinfo"). Only a Tensor devinfo has the DEVI
+# header; the 6T's devinfo is another format and is left alone.
+info=/dev/disk/by-partlabel/devinfo
+if [ -z "$suffix" ] && [ -e "$info" ] && [ "$(dd if="$info" bs=1 count=4 2>/dev/null)" = DEVI ]; then
+    for s in a b; do
+        if [ "$s" = a ]; then off=49; else off=53; fi
+        flags=$(dd if="$info" bs=1 skip=$off count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+        [ $(( ${flags:-0} & 4 )) -ne 0 ] && suffix=_$s
+    done
+fi
+[ -n "$suffix" ] || suffix=_a
+case "$suffix" in _a|_b) ;; *) panic "Unknown slot '$suffix'" ;; esac
+[ -n "$usrhash" ] && [ -n "$usrsize" ] || panic "The boot image names no system image"
+
+system=/dev/disk/by-partlabel/system$suffix
+i=0
+while [ ! -b "$system" ] && [ $i -lt 300 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+
+# A block that does not match its hash restarts the phone: on a slot that
+# has not started properly yet, that spends one of its tries, and the
+# bootloader returns to the other slot when they are gone.
+veritysetup open "$system" usr "$system" "$usrhash" --hash-offset="$usrsize" \
+    --restart-on-corruption || panic "The system image in slot ${suffix#_} does not match its hash"
+
+# shellcheck disable=SC2154 # set by initramfs-tools' init
+root=${rootmnt}
+# The data partition holds the phone's writable state. Qualcomm's bootloader
+# appends "ro" after the boot image's own command line, so the root may have
+# been mounted read-only whatever the image asked for.
+mount -o remount,rw "$root" || panic "Could not write to the data partition"
+if [ "$dev" = 1 ]; then
+    sys=/run/wildos/system
+else
+    sys=$root/usr
+fi
+mkdir -p "$sys"
+mount -t erofs -o ro /dev/mapper/usr "$sys" || panic "Could not mount the system image"
+
+version=$(sed -n 's/^IMAGE_VERSION=//p' "$sys/lib/os-release" | tr -d '"')
+[ -n "$version" ] || version=unknown
+
+# The root of the data partition: mount points, and the merged-/usr links.
+cd "$root" || panic "No root"
+for d in etc usr var home root srv mnt media opt tmp proc sys dev run boot; do
+    [ -d "$d" ] || mkdir -p "$d"
+done
+chmod 0700 root
+chmod 1777 tmp
+for l in bin sbin lib lib64 lib32 libx32; do
+    [ -d "$sys/$l" ] || continue
+    [ -e "$l" ] || [ -L "$l" ] || ln -s "usr/$l" "$l"
+done
+
+state=$root/var/lib/wildos/system
+factory=$sys/share/factory
+if [ ! -f "$state/version" ]; then
+    log_begin_msg "First start: setting up the phone's state"
+    for d in var home root; do
+        [ -d "$factory/$d" ] && cp -a "$factory/$d/." "$root/$d/"
+    done
+    log_end_msg
+fi
+mkdir -p "$state"
+if [ "$(cat "$state/version" 2>/dev/null)" != "$version" ]; then
+    # State that a new system brings (a service's new directory under
+    # /var/lib) is added; nothing the phone already has is replaced.
+    [ -d "$factory/var" ] && cp -an "$factory/var/." "$root/var/"
+    # The package database describes the system image, not the phone.
+    if [ -d "$factory/var/lib/dpkg" ]; then
+        rm -rf "$root/var/lib/dpkg"
+        cp -a "$factory/var/lib/dpkg" "$root/var/lib/dpkg"
+    fi
+    # /etc is shared by both slots, so the library cache that the last
+    # system built is the other image's: with it, Mesa loaded the wrong
+    # libraries and the compositor fell back to software rendering. The
+    # image's own cache shows through again, and with .updated gone
+    # ldconfig.service rebuilds it for this /usr.
+    rm -f "$root/var/lib/wildos/etc/upper/ld.so.cache" "$root/var/lib/wildos/etc/upper/.updated"
+    echo "$version" > "$state/version"
+fi
+
+if [ "$dev" = 1 ]; then
+    dir=$root/var/lib/wildos/dev
+    here=usr-$version$suffix
+    if [ -d "$dir" ]; then
+        for old in "$dir"/usr-*; do
+            [ "$old" = "$dir/$here" ] || rm -rf "$old"
+        done
+    fi
+    mkdir -p "$dir/$here/upper" "$dir/$here/work"
+    mount -t overlay overlay \
+        -o "lowerdir=$sys,upperdir=$dir/$here/upper,workdir=$dir/$here/work" "$root/usr" \
+        || panic "Could not set up the development /usr"
+fi
+
+etc=$root/var/lib/wildos/etc
+mkdir -p "$etc/upper" "$etc/work"
+mount -t overlay overlay \
+    -o "lowerdir=$factory/etc,upperdir=$etc/upper,workdir=$etc/work" "$root/etc" \
+    || panic "Could not mount /etc"
+
+# Firmware copied off the phone's own partitions (droid-juicer on Qualcomm
+# phones) goes to /usr/lib/firmware/updates, where the kernel looks first.
+# The system image is replaced by every update, so that directory is the
+# data partition's. Firmware a phone copied into an older system is gone:
+# an empty directory lets droid-juicer copy it again on this start.
+fw=$root/var/lib/wildos/firmware
+mkdir -p "$fw"
+[ "$dev" = 1 ] && mkdir -p "$root/usr/lib/firmware/updates"
+if [ -d "$root/usr/lib/firmware/updates" ]; then
+    mount -o bind "$fw" "$root/usr/lib/firmware/updates" \
+        || panic "Could not mount the phone's firmware"
+    [ -n "$(ls -A "$fw")" ] || rm -f "$root/var/lib/droid-juicer/status.json"
+fi

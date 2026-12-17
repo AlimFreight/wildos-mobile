@@ -1,0 +1,4 @@
+# libvterm, linked in statically (libvterm.a); JetBrains Mono, copied into
+# the bundle from Debian's font package.
+libvterm-dev
+fonts-jetbrains-mono

@@ -1,0 +1,17 @@
+# Android (Waydroid) for the person's session: started when an Android app
+# is opened (wild-shell), stopped two minutes after the last one closes.
+# As a unit of its own, a stop ends every process of it. Started by
+# `waydroid app launch` instead, Android ran inside that launch process,
+# which outlived `waydroid session stop` and kept the session's bus name,
+# so every later launch waited for an Android that never came.
+[Unit]
+Description=Android apps (Waydroid)
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=id.waydro.Session
+ExecStart=/usr/bin/waydroid session start
+ExecStop=/usr/bin/waydroid session stop
+KillMode=mixed
+TimeoutStopSec=20

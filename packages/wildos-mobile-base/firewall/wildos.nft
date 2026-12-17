@@ -1,0 +1,42 @@
+#!/usr/sbin/nft -f
+# Default deny inbound. Replies to traffic the phone started are allowed, as
+# are the few protocols a phone needs to get an address.
+
+table inet wildos
+delete table inet wildos
+
+table inet wildos {
+    chain input {
+        type filter hook input priority filter; policy drop;
+
+        ct state established,related accept
+        ct state invalid drop
+        iif lo accept
+
+        # IPv6 needs neighbour discovery and router adverts to work at all.
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert,
+                      destination-unreachable, packet-too-big, time-exceeded,
+                      parameter-problem } accept
+        icmp type { destination-unreachable, time-exceeded, parameter-problem } accept
+
+        # DHCP replies for IPv4 and IPv6.
+        udp sport 67 udp dport 68 accept
+        udp sport 547 udp dport 546 accept
+
+        # Rules Settings adds (wild-settings-helper), such as local
+        # network discovery, and rules a system extension brings in /usr
+        # (Android apps: DHCP and DNS for its container), there only while
+        # it is merged.
+        include "/etc/wildos/firewall.d/input/*.nft"
+        include "/usr/lib/wildos/firewall.d/input/*.nft"
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+
+        # Nothing is routed unless something adds it, such as the Android
+        # container's traffic out to the internet.
+        include "/etc/wildos/firewall.d/forward/*.nft"
+        include "/usr/lib/wildos/firewall.d/forward/*.nft"
+    }
+}

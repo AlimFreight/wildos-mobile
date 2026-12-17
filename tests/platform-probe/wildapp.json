@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "org.wildos.PlatformProbe",
+  "name": "Platform probe",
+  "summary": "Exercises platform level 2 in tests",
+  "description": ["A test app for wild-apps: a background receiver, the file picker and share targets. Not published."],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.2",
+  "versionCode": 3,
+  "platform": 2,
+  "exec": "bin/platform-probe",
+  "icon": "share/icon.svg",
+  "permissions": ["background", "location", "audio"],
+  "uses": {"background": "To count while it is closed, so the test can see the receiver runs", "location": "To test location updates", "audio": "To test the platform voice"},
+  "background": {"args": ["--background"]},
+  "share": {"mime": ["image/*", "text/plain"], "args": ["--share"]}
+}

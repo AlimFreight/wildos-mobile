@@ -1,0 +1,38 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] bcmdhd: set the 36-bit DMA mask on mainline gs101
+
+The Pixel kernel sets the BCM4389 PCIe device to a 36-bit DMA mask under
+CONFIG_SOC_GOOGLE, which mainline does not have, so the mask stayed at the
+PCI default of 32 bits. Most of the Pixel 6 RAM is above 4 GB, so every
+streaming map then needs swiotlb, and the stock bootloader command line
+that U-Boot passes on carries swiotlb=noforce. dma_map_single() failed
+(the "DMA addr ... overflow" WARN), osl_dma_map() returned 0 and the first
+control rx buffer post in dhd_prot_init() hit ASSERT(0) at dhd_msgbuf.c
+line 6271, a BUG() when NetworkManager brought wlan0 up.
+
+The gs101 PCIe block addresses 36 bits of physical memory with no IOMMU
+in the path, which is how Android runs this driver.
+---
+diff --git a/bcmdhd/Kbuild b/bcmdhd/Kbuild
+index 08aa0e7..e64a189 100644
+--- a/bcmdhd/Kbuild
++++ b/bcmdhd/Kbuild
+@@ -926,6 +926,18 @@ ifeq ($(DRIVER_TYPE),m)
+   DHDCFLAGS += -DBCMDHD_MODULAR
+ endif
+ 
++# Mainline gs101 has no CONFIG_SOC_GOOGLE, so the Pixel block below never sets
++# the 36-bit DMA mask and the PCI default of 32 bits stays. Pixel 6 RAM is
++# mostly above 4 GB, so then every streaming map needs swiotlb, which the
++# stock bootloader's swiotlb=noforce switches off: dma_map_single() fails,
++# osl_dma_map() returns 0 and the first rx buffer post ASSERTs. The PCIe
++# block reaches 36 bits of physical address without an IOMMU, as on Android.
++ifeq ($(CONFIG_SOC_GOOGLE),)
++ifneq ($(CONFIG_PCIE_GS101),)
++	DHDCFLAGS += -DDHD_SET_PCIE_DMA_MASK_FOR_GS101
++endif
++endif
++
+ DHDCFLAGS += -DDHD_CAP_CUSTOMER="\"hw2 \""
+ ifneq ($(CONFIG_SOC_GOOGLE),)
+ 	# The flag will be enabled only on customer platform

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Wild OS
+Exec=wild-settings --welcome-if-needed
+NoDisplay=true
+OnlyShowIn=Wild;
+X-GNOME-Autostart-Phase=Applications
+X-GNOME-AutoRestart=false
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait
+# Setup is drawn dark whatever theme is chosen in it; the status bar stays white.
+X-WildOS-Appearance=dark

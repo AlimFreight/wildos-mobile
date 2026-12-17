@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "org.wildos.Calendar",
+  "name": "Calendar",
+  "summary": "Your days, weeks and months, with reminders that arrive on time",
+  "categories": ["Productivity"],
+  "description": [
+    "Month, week and day views and an agenda of what is coming up. Add events with a place, a reminder and a repeat, and open invitations other people send you as .ics files.",
+    "Your calendar is kept on this phone, in Wild OS's own calendar store, and stays in step with your own CalDAV server (Nextcloud, Radicale, Fastmail) if you add one in Contacts. Reminders come from the phone itself, so they arrive even while Calendar is closed."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.0",
+  "versionCode": 1,
+  "platform": 2,
+  "exec": "bin/wild-calendar",
+  "icon": "share/icon.svg",
+  "permissions": ["calendar", "files:downloads"],
+  "uses": {
+    "calendar": "To show and change the events in your calendars",
+    "files:downloads": "To open invitations (.ics files) you downloaded, and to save events you share"
+  }
+}

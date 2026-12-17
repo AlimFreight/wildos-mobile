@@ -1,0 +1,23 @@
+#!/bin/sh
+# The end of the start (docs/architecture.md, "Boot and unlock").
+#
+# Plymouth ends before the session starts with its last frame left on the
+# panel (the plymouth-quit drop-in), and the compositor starts on the same
+# frame. Once the shell's first frame is on screen (wild-shell leaves
+# $XDG_RUNTIME_DIR/wild-shell-shown), or after a minute whatever happened,
+# this deletes the token that let that one shell start unlocked, so no
+# later shell of this start does, and makes sure Plymouth is gone.
+i=0
+while [ "$i" -lt 600 ]; do
+    for f in /run/user/*/wild-shell-shown; do
+        [ -e "$f" ] && break 2
+    done
+    sleep 0.1
+    i=$((i + 1))
+done
+
+rm -f /run/wildos/start-unlocked
+if command -v plymouth >/dev/null 2>&1; then
+    plymouth quit --retain-splash
+fi
+exit 0

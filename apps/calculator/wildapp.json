@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "org.wildos.Calculator",
+  "name": "Calculator",
+  "summary": "Sums, with what you typed kept above the answer",
+  "categories": ["Productivity"],
+  "description": [
+    "A calculator with large keys and the sum you typed shown above the answer.",
+    "It works entirely on the phone: it has no internet access and cannot see your files."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.4",
+  "versionCode": 5,
+  "platform": 1,
+  "exec": "bin/wild-calculator",
+  "icon": "share/icon.svg",
+  "permissions": []
+}

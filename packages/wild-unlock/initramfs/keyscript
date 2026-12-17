@@ -1,0 +1,50 @@
+#!/bin/sh
+# cryptsetup keyscript: shows the Wild OS unlock screen and prints the PIN.
+# cryptroot calls it again after a wrong PIN with CRYPTTAB_TRIED set.
+
+if [ -z "${CRYPTTAB_SOURCE}" ] || [ -z "${CRYPTTAB_NAME}" ]; then
+    echo "This is a crypttab keyscript; cryptsetup runs it." >&2
+    exit 1
+fi
+
+set --
+if [ "${CRYPTTAB_TRIED:-0}" -gt 0 ]; then
+    set -- --retry
+fi
+
+# First start: the data partition is new and the person chooses its PIN
+# (initramfs script wildos-data, docs/updates.md).
+case "${WILD_UNLOCK_MODE:-}" in
+    new) set -- --title "Choose a PIN" \
+        --subtitle "Everything on this phone is encrypted with it. You enter it every time the phone starts." ;;
+    confirm) set -- --title "Enter the PIN again" \
+        --subtitle "The same six digits, to be sure of them." ;;
+    mismatch) set -- --retry --title "Choose a PIN" \
+        --retry-text "Those PINs were different. Choose one again." ;;
+esac
+
+# What the lock is: Settings writes "wildos-lock=pin|password|pattern" in
+# the LUKS2 header's subsystem field when the screen lock type changes.
+lock=$(cryptsetup luksDump "${CRYPTTAB_SOURCE}" 2>/dev/null \
+    | sed -n 's/^Subsystem:[[:space:]]*wildos-lock=//p')
+case "$lock" in
+    password|pattern) set -- "$@" --mode "$lock" ;;
+esac
+
+# The unlock screen takes the display from the start-up animation while it
+# is needed. Plymouth keeps its last frame (the logo) on screen until the
+# unlock screen draws the same logo and fades the PIN pad in over it.
+plymouth deactivate 2>/dev/null
+
+ttymode="$(stty -g 2>/dev/null)"
+stty -echo -icanon min 0 time 0 2>/dev/null
+
+/usr/libexec/wild-unlock/wild-unlock "$@"
+status=$?
+
+[ -n "$ttymode" ] && stty "$ttymode" 2>/dev/null
+# wild-unlock hands the display back to Plymouth itself, on the same frame,
+# before it exits. This is for when it could not (it crashed or was killed
+# hard); Plymouth ignores it when it is already active.
+plymouth reactivate 2>/dev/null
+exit "$status"

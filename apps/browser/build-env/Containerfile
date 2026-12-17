@@ -1,0 +1,45 @@
+# What it takes to build Browser's bundle: the Qt 6.8 the phone has, the
+# QtWebEngine development files (the engine itself is a proposed level 2
+# platform module, not part of the bundle), and a Rust toolchain for the ad
+# and tracker blocking engine. Rust is used at build time only.
+# Same pinned base as tools/container, so two builds a month apart start
+# from the same bytes.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      cmake \
+      corrosion \
+      curl \
+      g++ \
+      git \
+      make \
+      ninja-build \
+      openssl \
+      python3 \
+      qt6-base-dev \
+      qt6-declarative-dev \
+      qt6-positioning-dev \
+      qt6-svg-dev \
+      qt6-webchannel-dev \
+      qt6-webengine-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# adblock-rust 0.13 (the version Angelfish uses) needs Rust 1.88 or later;
+# Debian trixie has 1.85. A pinned toolchain from rust-lang.org, with the
+# installer checked against its published SHA-256.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl -fsSLo /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init \
+ && echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  /tmp/rustup-init" | sha256sum -c - \
+ && chmod +x /tmp/rustup-init \
+ && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.91.1 \
+ && rm /tmp/rustup-init
+# The toolchain itself on PATH, not rustup's proxies: Corrosion then uses it
+# directly instead of asking rustup, which it cannot parse.
+ENV PATH=/opt/rustup/toolchains/1.91.1-x86_64-unknown-linux-gnu/bin:$PATH
+
+WORKDIR /src

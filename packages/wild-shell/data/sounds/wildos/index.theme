@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Wild OS
+Comment=Wild OS ringtones, notification and alarm sounds (tools/make-sounds.py)
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

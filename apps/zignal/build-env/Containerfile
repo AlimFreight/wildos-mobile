@@ -1,0 +1,39 @@
+# What it takes to build Zignal's bundle: the Qt 6.8 the phone has, and what
+# presage and libsignal need at build time (Rust, clang for bindgen, cmake
+# for BoringSSL and SQLCipher, protoc). Rust never reaches the phone; it is
+# only here. Same pinned base as tools/container, so two builds a month
+# apart start from the same bytes.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      clang \
+      cmake \
+      curl \
+      g++ \
+      git \
+      libclang-dev \
+      libssl-dev \
+      make \
+      ninja-build \
+      openssl \
+      perl \
+      pkgconf \
+      protobuf-compiler \
+      python3 \
+      qt6-base-dev \
+      qt6-declarative-dev \
+      qt6-multimedia-dev \
+      qt6-svg-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Pinned toolchain; engine/rust-toolchain.toml names the same version.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0 \
+ && chmod -R a+rwX /opt/cargo /opt/rustup
+
+WORKDIR /src

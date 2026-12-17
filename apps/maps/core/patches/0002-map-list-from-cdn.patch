@@ -1,0 +1,18 @@
+diff --git a/libs/storage/map_files_downloader.cpp b/libs/storage/map_files_downloader.cpp
+index aafc0b2..18a4e72 100644
+--- a/libs/storage/map_files_downloader.cpp
++++ b/libs/storage/map_files_downloader.cpp
+@@ -86,6 +86,13 @@ void MapFilesDownloader::DownloadAsStringFromMeta(std::string url, std::function
+     LOG(LINFO, ("Using custom map server URL:", customServer));
+ 
+     metaServerUrl = customServer;
++    // Wild OS: the list of map versions (meta/maps.json) is no longer on
++    // every mirror, and a mirror without it answers with its home page, so
++    // no update was ever found. CoMaps' US mirror has it (the CDN address
++    // redirects, which the downloader treats as a failure); the maps
++    // themselves still come from the custom server.
++    if (url.rfind("meta/", 0) == 0)
++      metaServerUrl = "https://cdn-us-1.comaps.app/";
+   }
+ 
+   m_fileRequest.reset(RequestT::Get(url::Join(metaServerUrl, url),

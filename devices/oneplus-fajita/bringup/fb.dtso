@@ -1,0 +1,25 @@
+/dts-v1/;
+/plugin/;
+/* Bring-up only: the console on the bootloader's splash buffer, so a
+ * RAM-booted kernel shows its log. */
+&{/} {
+	reserved-memory {
+		splash@9d400000 {
+			reg = <0x0 0x9d400000 0x0 0x2400000>;
+			no-map;
+		};
+	};
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		framebuffer@9d400000 {
+			compatible = "simple-framebuffer";
+			reg = <0x0 0x9d400000 0x0 (1080 * 2340 * 4)>;
+			width = <1080>;
+			height = <2340>;
+			stride = <(1080 * 4)>;
+			format = "a8r8g8b8";
+		};
+	};
+};

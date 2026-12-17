@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "org.wildos.Vpn",
+  "name": "VPN",
+  "summary": "A private tunnel for everything this phone sends",
+  "categories": ["Privacy and security"],
+  "description": [
+    "Connect with one tap to Riseup's free VPN, run by a non-profit collective funded by donations, with no account and no IP address logs. Or bring the WireGuard or OpenVPN file from any provider, such as Mullvad, Proton or your own server.",
+    "The phone runs the tunnel itself, so it stays up when the app is closed and the status bar shows it. Always-on VPN reconnects by itself, and Block connections without VPN stops every app from reaching the internet while the tunnel is down.",
+    "Riseup's connection logic is ported from Bitmask (LEAP). Riseup does not make or endorse this app."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.2",
+  "versionCode": 3,
+  "platform": 2,
+  "exec": "bin/wild-vpn",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "vpn", "files:downloads"],
+  "uses": {
+    "network": "To fetch Riseup's list of servers and the certificate that lets this phone use them",
+    "vpn": "To set up the VPN connection on this phone, which can see and change all of its network traffic",
+    "files:downloads": "To read the WireGuard or OpenVPN file you downloaded from your provider"
+  }
+}

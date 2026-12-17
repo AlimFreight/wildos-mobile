@@ -1,0 +1,68 @@
+<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<!--
+  org.wildos.Pim at /org/wildos/Pim on the session bus (wild-pim, D101).
+  Times are milliseconds since the epoch. Contacts and events are a{sv}
+  maps; lists of them are av of a{sv}. packages/wild-pim/README.md lists
+  every key.
+-->
+<node name="/org/wildos/Pim">
+  <interface name="org.wildos.Pim.Contacts">
+    <!-- query: search (s), starred (b), group (s), limit (i) -->
+    <method name="List"><arg name="query" type="a{sv}" direction="in"/><arg type="av" direction="out"/></method>
+    <method name="Get"><arg name="id" type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <!-- Creates without id, updates with one. photoData (base64) sets the photo, removePhoto drops it. -->
+    <method name="Save"><arg name="contact" type="a{sv}" direction="in"/><arg name="id" type="s" direction="out"/></method>
+    <method name="Delete"><arg name="ids" type="as" direction="in"/></method>
+    <method name="SetStarred"><arg name="id" type="s" direction="in"/><arg name="starred" type="b" direction="in"/></method>
+    <!-- The contact with that number: id, name, label, number, starred, photo, initial; empty if none. -->
+    <method name="Lookup"><arg name="number" type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <method name="IsStarred"><arg name="number" type="s" direction="in"/><arg type="b" direction="out"/></method>
+    <!-- The last nine digits of every starred contact's numbers. -->
+    <method name="StarredNumbers"><arg type="as" direction="out"/></method>
+    <!-- Starred contacts in name order: id, name, initial, number, photo. limit 0 for all. -->
+    <method name="Favourites"><arg name="limit" type="i" direction="in"/><arg type="av" direction="out"/></method>
+    <method name="Groups"><arg type="as" direction="out"/></method>
+    <method name="AddressBooks"><arg type="av" direction="out"/></method>
+    <!-- Your own card (self is true), never synced, never shown to apps. -->
+    <method name="OwnCard"><arg type="a{sv}" direction="out"/></method>
+    <method name="SaveOwnCard"><arg name="card" type="a{sv}" direction="in"/></method>
+    <!-- book empty for the default address book. -->
+    <method name="ImportVCard"><arg name="text" type="s" direction="in"/><arg name="book" type="s" direction="in"/><arg name="ids" type="as" direction="out"/></method>
+    <method name="ExportVCard"><arg name="ids" type="as" direction="in"/><arg name="text" type="s" direction="out"/></method>
+    <!-- Contacts were added, changed or deleted; ids may be empty for "many". -->
+    <signal name="Changed"><arg name="ids" type="as"/></signal>
+  </interface>
+  <interface name="org.wildos.Pim.Calendar">
+    <method name="Calendars"><arg type="av" direction="out"/></method>
+    <method name="SaveCalendar"><arg name="calendar" type="a{sv}" direction="in"/><arg name="id" type="s" direction="out"/></method>
+    <method name="DeleteCalendar"><arg name="id" type="s" direction="in"/></method>
+    <!-- Every occurrence overlapping [from, to): id, calendar, color, title, location, start, end, original, allDay, recurring, hasReminders. -->
+    <method name="Occurrences"><arg name="from" type="x" direction="in"/><arg name="to" type="x" direction="in"/><arg type="av" direction="out"/></method>
+    <method name="Get"><arg name="id" type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <method name="Save"><arg name="event" type="a{sv}" direction="in"/><arg name="id" type="s" direction="out"/></method>
+    <!-- occurrence: the original start of one occurrence to leave out, 0 for the whole event. -->
+    <method name="Delete"><arg name="id" type="s" direction="in"/><arg name="occurrence" type="x" direction="in"/></method>
+    <!-- Returns ids (as) and method (s, REQUEST for an invitation). -->
+    <method name="ImportICalendar"><arg name="text" type="s" direction="in"/><arg name="calendar" type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <method name="ExportICalendar"><arg name="ids" type="as" direction="in"/><arg name="text" type="s" direction="out"/></method>
+    <!-- The next timed occurrence starting within the window, else an all-day one today; empty if none. -->
+    <method name="NextEvent"><arg name="from" type="x" direction="in"/><arg name="within" type="x" direction="in"/><arg type="a{sv}" direction="out"/></method>
+    <signal name="Changed"><arg name="ids" type="as"/></signal>
+    <signal name="CalendarsChanged"/>
+  </interface>
+  <interface name="org.wildos.Pim.Accounts">
+    <!-- id, title, url, user, state (new, syncing, ok, error, auth, locked), message, lastSync, books, calendars -->
+    <method name="List"><arg type="av" direction="out"/></method>
+    <!-- Finds the address books and calendars, keeps the password in the login keyring, syncs. Fails with org.wildos.Pim.Error.Account and a sentence to show. -->
+    <method name="Add"><arg name="url" type="s" direction="in"/><arg name="user" type="s" direction="in"/><arg name="password" type="s" direction="in"/><arg name="id" type="s" direction="out"/></method>
+    <method name="Remove"><arg name="id" type="s" direction="in"/></method>
+    <!-- Empty id syncs every account. -->
+    <method name="SyncNow"><arg name="id" type="s" direction="in"/></method>
+    <signal name="Changed"/>
+  </interface>
+  <interface name="org.wildos.Pim.Apps">
+    <!-- Only wild-apps' broker calls this, after checking the app's permission. -->
+    <method name="Call"><arg name="appId" type="s" direction="in"/><arg name="scope" type="s" direction="in"/><arg name="method" type="s" direction="in"/><arg name="args" type="s" direction="in"/><arg name="result" type="s" direction="out"/></method>
+  </interface>
+</node>

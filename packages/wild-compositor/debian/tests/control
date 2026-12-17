@@ -1,0 +1,5 @@
+Test-Command: /usr/bin/wild-compositor --version
+Restrictions:
+ superficial,
+Depends:
+ wild-compositor,

@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "id": "org.wildos.VoiceMemos",
+  "name": "Voice Memos",
+  "summary": "Record a thought before it goes",
+  "categories": ["Productivity", "Music and audio"],
+  "description": [
+    "Tap Record and say it. Recordings stay on this phone and play back with one tap.",
+    "It asks for the microphone the first time you record, and only then."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.2",
+  "versionCode": 3,
+  "platform": 1,
+  "exec": "bin/wild-voice-memos",
+  "icon": "share/icon.svg",
+  "permissions": ["microphone", "audio"],
+  "uses": {
+    "microphone": "To record what you say, when you tap Record",
+    "audio": "To play your recordings back"
+  }
+}

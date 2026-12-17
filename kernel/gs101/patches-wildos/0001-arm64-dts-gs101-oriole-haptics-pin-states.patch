@@ -1,0 +1,61 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-oriole: stock pin states for the
+ CS40L25A haptics
+
+pixel6-mainline-nura's 0038 adds the haptics node without the stock DT's
+pinctrl. Without it gpa6-5 (the amp's interrupt) keeps the SoC's reset
+pull-down against the board's pull-up, and gpp24-3, which drives the amp's
+GPIO1 trigger input, is whatever the bootloader left. Set all three pins as
+the stock DT does (inventory/kernel/fdt.dtb: hapt-amp-irq, hapt-amp-rst,
+hapt-amp-trig).
+---
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+@@ -168,6 +168,8 @@
+ 		interrupt-parent = <&gpa6>;
+ 		interrupts = <5 IRQ_TYPE_LEVEL_LOW>;
+ 		reset-gpios = <&gpp24 0 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&hapt_amp_irq &hapt_amp_rst &hapt_amp_trig>;
+ 		async-suspend;
+ 		cirrus,fw-id-remap = <0x1400cb>;
+ 		cirrus,boost-ind-nanohenry = <1000>;
+@@ -198,3 +200,38 @@
+ 		cirrus,dcm-disable;
+ 	};
+ };
++
++/*
++ * The haptics pins as the stock DT sets them. The interrupt line has a
++ * pull-up on the board, which the SoC's reset default (pull-down) on gpa6-5
++ * would fight. gpp24-3 drives the amp's GPIO1, which plays a wave on each
++ * edge (cirrus,gpio1-mode), so it is held low rather than left floating.
++ * Reset and trigger keep their level in power-down, so a suspend can neither
++ * reset the DSP nor fire the trigger.
++ */
++&pinctrl_far_alive {
++	hapt_amp_irq: hapt-amp-irq-pins {
++		samsung,pins = "gpa6-5";
++		samsung,pin-function = <GS101_PIN_FUNC_EINT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++	};
++};
++
++&pinctrl_peric1 {
++	hapt_amp_rst: hapt-amp-rst-pins {
++		samsung,pins = "gpp24-0";
++		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
++	};
++
++	hapt_amp_trig: hapt-amp-trig-pins {
++		samsung,pins = "gpp24-3";
++		samsung,pin-function = <GS101_PIN_FUNC_OUTPUT>;
++		samsung,pin-pud = <GS101_PIN_PULL_NONE>;
++		samsung,pin-con-pdn = <GS101_PIN_PDN_PREV>;
++		samsung,pin-pud-pdn = <GS101_PIN_PULL_NONE>;
++		samsung,pin-val = <0>;
++	};
++};

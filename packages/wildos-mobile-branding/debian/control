@@ -1,0 +1,16 @@
+Source: wildos-mobile-branding
+Section: misc
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13), python3:native, python3-cairo:native, python3-pil:native, python3-fonttools:native
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-mobile-branding
+Architecture: all
+Depends: ${misc:Depends}, plymouth, plymouth-themes, fastfetch, fonts-atkinson-hyperlegible
+Description: Wild OS Mobile start-up animation and fonts
+ The Plymouth theme that plays the Wild OS start-up animation (no text, ever),
+ the Albert Sans typeface, and the default wallpaper. Also the
+ pictures the stages around Plymouth draw (/usr/share/wildos/boot), so the
+ unlock screen and the compositor hand over on the same frame.

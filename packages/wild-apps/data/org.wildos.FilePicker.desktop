@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Choose a file for an app
+Exec=/usr/libexec/wild-apps/wild-file-picker
+Icon=org.wildos.Files
+NoDisplay=true
+Terminal=false

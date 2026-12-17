@@ -1,0 +1,4 @@
+# libcamera's software ISP allocates its buffers from the system dma-buf
+# heap, and the distro rules only open up udmabuf, which this kernel does
+# not build. Camera apps run as the user, who is in the video group.
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"

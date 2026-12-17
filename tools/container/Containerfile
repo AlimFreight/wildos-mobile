@@ -1,0 +1,68 @@
+# Build container for Wild OS Mobile: images, packages and QEMU test runs.
+# The base is pinned by digest so two builds a month apart start from the same bytes.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+# debos pulls in fakemachine, debootstrap and qemu-user for foreign-arch chroots.
+# It goes in with its recommends, and fakemachine boots the container's own
+# kernel, so linux-image-amd64 is needed too.
+# qemu-system-arm and qemu-efi-aarch64 run the aarch64 virtual phone.
+# devscripts, sbuild and friends build our Debian packages from M2 on.
+# erofs-utils, mkbootimg, rauc and squashfs-tools build the signed system
+# images and update bundles (docs/updates.md); android-sdk-libsparse-utils
+# makes the sparse userdata image fastboot writes to the Pixel 6.
+# arm64 is added so package builds can install arm64 build dependencies and
+# cross-compile with crossbuild-essential-arm64.
+RUN dpkg --add-architecture arm64 \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      android-sdk-libsparse-utils \
+      bmap-tools \
+      build-essential \
+      ca-certificates \
+      cryptsetup-bin \
+      crossbuild-essential-arm64 \
+      curl \
+      debhelper \
+      devscripts \
+      dosfstools \
+      e2fsprogs \
+      erofs-utils \
+      fonts-dejavu-core \
+      fdisk \
+      mtools \
+      parted \
+      rsync \
+      git \
+      gpg \
+      imagemagick \
+      jq \
+      meson \
+      mkbootimg \
+      ninja-build \
+      pkgconf \
+      lintian \
+      ovmf \
+      python3 \
+      python3-cairo \
+      python3-dbus \
+      qemu-efi-aarch64 \
+      qemu-system-arm \
+      qemu-system-gui \
+      qemu-user-binfmt \
+      qemu-utils \
+      rauc \
+      shellcheck \
+      squashfs-tools \
+      socat \
+      systemd-container \
+      unzip \
+      xz-utils \
+      yamllint \
+ && apt-get install -y --no-install-recommends libc6:arm64 libgcc-s1:arm64 libstdc++6:arm64 \
+ && apt-get install -y debos linux-image-amd64 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

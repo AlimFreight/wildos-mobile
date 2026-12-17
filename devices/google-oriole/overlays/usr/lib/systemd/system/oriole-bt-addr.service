@@ -1,0 +1,11 @@
+# Started by 72-oriole-bluetooth.rules once the controller exists.
+[Unit]
+Description=Pixel 6 Bluetooth address from the bootloader
+After=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Bounded: a oneshot otherwise waits for ever, and boot with it.
+TimeoutStartSec=30s
+ExecStart=/usr/lib/wildos/oriole-bt-addr

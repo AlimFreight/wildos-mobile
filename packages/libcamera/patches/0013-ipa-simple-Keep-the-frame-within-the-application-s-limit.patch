@@ -1,0 +1,88 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] ipa: simple: Keep the frame within the application's limit
+
+Patch 0012 lets the AGC lengthen the frame to twice the configured one
+in low light. A viewfinder then fell to 15 frames a second in a dim
+room, whatever FrameDurationLimits the application asked for. The AGC
+now reads FrameDurationLimits from each request and lengthens the frame
+only as far as its maximum allows, so a viewfinder that asks for 1/30 s
+keeps its rate and a still capture that allows more still gets the
+longer exposure.
+
+---
+diff --git a/src/ipa/simple/algorithms/agc.cpp b/src/ipa/simple/algorithms/agc.cpp
+index a9c180a..f555b0e 100644
+--- a/src/ipa/simple/algorithms/agc.cpp
++++ b/src/ipa/simple/algorithms/agc.cpp
+@@ -17,6 +17,8 @@
+ 
+ namespace libcamera {
+ 
++using namespace std::literals::chrono_literals;
++
+ LOG_DEFINE_CATEGORY(IPASoftExposure)
+ 
+ namespace ipa::soft::algorithms {
+@@ -106,6 +108,10 @@ void Agc::queueRequest(typename Module::Context &context,
+ 			std::clamp(ev.value(), -kExposureValueMax, kExposureValueMax);
+ 		LOG(IPASoftExposure, Debug) << "Exposure value " << ev.value();
+ 	}
++
++	const auto &limits = controls.get(controls::FrameDurationLimits);
++	if (limits.has_value())
++		context.activeState.agc.frameMaxUs = (*limits)[1];
+ }
+ 
+ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, double exposureMSV)
+@@ -131,6 +137,13 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
+ 
+ 	const auto &cfg = context.configuration.agc;
+ 	const double longGain = std::clamp(kLongExposureGain, cfg.again10, cfg.againMax);
++	/* The longest exposure the application's frame limit leaves room for. */
++	int32_t exposureLong = cfg.exposureMax;
++	const int64_t frameMaxUs = context.activeState.agc.frameMaxUs;
++	if (frameMaxUs > 0 && cfg.lineDuration > 0us) {
++		const int32_t lines = static_cast<int32_t>(frameMaxUs * 1.0us / cfg.lineDuration);
++		exposureLong = std::clamp(lines, cfg.exposureMaxFrame, cfg.exposureMax);
++	}
+ 	auto raiseGain = [&](double limit) {
+ 		double next = again * factor;
+ 		if (next - again < cfg.againMinStep)
+@@ -161,8 +174,8 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
+ 			raiseExposure(cfg.exposureMaxFrame);
+ 		else if (again < longGain)
+ 			raiseGain(longGain);
+-		else if (exposure < cfg.exposureMax)
+-			raiseExposure(cfg.exposureMax);
++		else if (exposure < exposureLong)
++			raiseExposure(exposureLong);
+ 		else
+ 			raiseGain(cfg.againMax);
+ 	} else {
+@@ -177,8 +190,7 @@ void Agc::updateExposure(IPAContext &context, IPAFrameContext &frameContext, dou
+ 			lowerExposure(cfg.exposureMin);
+ 	}
+ 
+-	exposure = std::clamp(exposure, context.configuration.agc.exposureMin,
+-			      context.configuration.agc.exposureMax);
++	exposure = std::clamp(exposure, context.configuration.agc.exposureMin, exposureLong);
+ 	again = std::clamp(again, context.configuration.agc.againMin,
+ 			   context.configuration.agc.againMax);
+ 
+diff --git a/src/ipa/simple/ipa_context.h b/src/ipa/simple/ipa_context.h
+index 6f45357..6b3d75e 100644
+--- a/src/ipa/simple/ipa_context.h
++++ b/src/ipa/simple/ipa_context.h
+@@ -47,6 +47,12 @@ struct IPAActiveState {
+ 		int32_t exposure;
+ 		double again;
+ 		bool valid;
++		/*
++		 * The longest frame the application allows
++		 * (FrameDurationLimits), 0 for no limit: the frame is not
++		 * lengthened past it, so a viewfinder keeps its frame rate.
++		 */
++		int64_t frameMaxUs = 0;
+ 	} agc;
+ 
+ 	struct {

@@ -1,0 +1,7 @@
+{
+  "featured": ["org.wildos.VoiceMemos"],
+  "picks": ["org.wildos.Calculator", "org.wildos.VoiceMemos"],
+  "apps": {
+    "org.wildos.Calculator": {"tested": "2026-11-21"}
+  }
+}

@@ -1,0 +1,7 @@
+Calendar for Wild OS
+
+Written for Wild OS; no code was taken from another calendar app. The
+recurrence, time zone and iCalendar handling is libical's, inside the
+phone's calendar store (wild-pim), not in this bundle.
+
+Licence: GPL-3.0-or-later (LICENSES/GPL-3.0-or-later.txt).

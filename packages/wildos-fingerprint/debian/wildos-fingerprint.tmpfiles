@@ -1,0 +1,3 @@
+# Trusty's stores, the read-only copies and the owner's vendor tree: root
+# only, on the data partition.
+d /var/lib/wildos-fp 0700 root root -

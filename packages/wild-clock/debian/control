@@ -1,0 +1,25 @@
+Source: wild-clock
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-clock
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         qml6-module-qtquick,
+         qml6-module-qtquick-window,
+         pipewire-bin,
+         qt6-wayland
+Recommends: feedbackd
+Description: Wild OS Clock
+ Alarms, a timer and a stopwatch. wild-alarmd wakes the phone for alarms
+ and timers, so they ring with Clock closed and the phone asleep.

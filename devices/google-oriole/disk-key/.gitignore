@@ -1,0 +1,3 @@
+# AOSP checkouts build.sh fetches at pinned commits, and its output.
+/aosp/
+/out/

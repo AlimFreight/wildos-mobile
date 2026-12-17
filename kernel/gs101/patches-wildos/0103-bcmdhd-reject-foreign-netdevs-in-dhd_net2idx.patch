@@ -1,0 +1,38 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] bcmdhd: reject foreign netdevs in dhd_net2idx
+
+aware_nmi0 is registered on the same wiphy with a wireless_dev of type
+station, but its netdev private area holds a struct bcm_cfg80211 pointer,
+not a dhd_dev_priv_t. nl80211 dump_station on it (systemd-networkd does it
+for every wireless link) reached dhd_ioctl_entry_local(), which took that
+pointer as a dhd_info_t, and dhd_net2idx() read iflist[] out of the wrong
+struct: an oops at dhd_net2idx+0x18 with rtnl held, hanging networking.
+
+There is only one dhd instance (g_dhd_pub), so a dhd pointer that is not
+that one comes from a netdev that is not ours: return DHD_BAD_IF, which
+every caller already handles. The check compares addresses only, so it
+never dereferences the bad pointer.
+---
+diff --git a/bcmdhd/dhd_linux.c b/bcmdhd/dhd_linux.c
+index 4a4cf03..3a8a52a 100644
+--- a/bcmdhd/dhd_linux.c
++++ b/bcmdhd/dhd_linux.c
+@@ -2588,8 +2588,16 @@ dhd_net2idx(dhd_info_t *dhd, struct net_device *net)
+ {
+ 	int i = 0;
+ 
+-	if (!dhd) {
+-		DHD_ERROR(("%s : DHD_BAD_IF return\n", __FUNCTION__));
++	/*
++	 * Callers take dhd from the netdev's private area, but cfg80211 also
++	 * hands us netdevs that are not dhd ones: aware_nmi0 keeps a
++	 * struct bcm_cfg80211 pointer there, so a station dump on it (as
++	 * systemd-networkd does on every wireless link) read iflist out of
++	 * the wrong struct and oopsed with rtnl held. There is one dhd
++	 * instance; comparing addresses reads nothing through a bad pointer.
++	 */
++	if (!dhd || !g_dhd_pub || &dhd->pub != g_dhd_pub) {
++		DHD_ERROR_RLMT(("%s : DHD_BAD_IF return\n", __FUNCTION__));
+ 		return DHD_BAD_IF;
+ 	}
+ 

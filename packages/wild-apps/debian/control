@@ -1,0 +1,57 @@
+Source: wild-apps
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               libssl-dev,
+               zlib1g-dev,
+               libspeechd-dev,
+               pkgconf,
+               qt6-base-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-apps
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         bubblewrap,
+         pulseaudio-utils,
+         tar,
+         xdg-dbus-proxy,
+         xdg-desktop-portal,
+# Platform level 1 (docs/platform.md): what every app may rely on.
+         wildos-mobile-branding (>= 0.1.6),
+         qml6-module-qtmultimedia,
+         qml6-module-qtqml-workerscript,
+         qml6-module-qtquick,
+         qml6-module-qtquick-controls,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-templates,
+         qml6-module-qtquick-window,
+         qt6-svg-plugins,
+         qt6-wayland,
+         wild-ui,
+# Libraries apps may link instead of bundling (level 2).
+         libssl3t64,
+         zlib1g,
+         libqt6dbus6,
+         libavcodec61,
+         libavformat61,
+         libavutil59,
+         systemd,
+# The platform voice and location (level 2).
+         speech-dispatcher,
+         speech-dispatcher-espeak-ng,
+         geoclue-2.0
+Description: Wild OS app platform runtime
+ Installs, updates, removes and runs Wild OS platform apps: small signed
+ bundles built against the platform the phone provides. Each app runs in a
+ bubblewrap sandbox with its own home, Wayland only, filtered D-Bus and
+ network only when allowed; camera, microphone and location reach it only
+ through a broker that asks the person first. Also provides the
+ Wild.Platform QML module apps use for those.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Mobile data warning and limit, and emergency alert channels, as set in Settings
+Documentation=file:///usr/libexec/wild-settings/wild-mobile
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/wild-settings/wild-mobile
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

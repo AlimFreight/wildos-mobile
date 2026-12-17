@@ -1,0 +1,23 @@
+Source: tqftpserv
+Section: net
+Maintainer: DebianOnMobile Maintainers <debian-on-mobile-maintainers@alioth-lists.debian.net>
+Uploaders: Arnaud Ferraris <aferraris@debian.org>
+Standards-Version: 4.7.4
+Build-Depends: debhelper-compat (= 13),
+               debhelper (>= 13.11.6),
+               libqrtr-dev,
+               libzstd-dev,
+               meson,
+               pkgconf,
+               systemd-dev,
+Homepage: https://github.com/linux-msm/tqftpserv
+Vcs-Git: https://salsa.debian.org/DebianOnMobile-team/tqftpserv.git
+Vcs-Browser: https://salsa.debian.org/DebianOnMobile-team/tqftpserv
+
+Package: tqftpserv
+Architecture: amd64 armhf arm64
+Description: TFTP server implementation for the QRTR protocol
+ TFTP server working over the QRTR protocol, enabling basic communication
+ with remote processors (Wi-Fi, modem, sensors...) found in recent
+ Qualcomm SoC's.
+

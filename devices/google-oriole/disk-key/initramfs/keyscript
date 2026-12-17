@@ -1,0 +1,146 @@
+#!/bin/sh
+# cryptsetup keyscript for phones whose disk key is sealed by the chip
+# (docs/disk-key-design.md): KeyMint in Trusty unseals the data partition's
+# secret, so the phone opens its own disk at power on with no PIN, as
+# Android does. The only PIN anyone sees is the lock screen's.
+#
+# A volume from before (opened with the PIN) is enrolled on its next start:
+# the PIN opens it once more, then a KeyMint key, a sealed secret, a keyslot
+# for it and a LUKS2 token describing it are added. The PIN keyslot stays as
+# the fallback: whenever the chip cannot unseal (Trusty missing, a key that
+# needs an upgrade, a broken token), or cryptroot comes back because the
+# sealed secret was refused, the PIN pad shows as before.
+#
+# Only the passphrase may reach stdout: cryptroot reads it as the key.
+
+if [ -z "${CRYPTTAB_SOURCE}" ] || [ -z "${CRYPTTAB_NAME}" ]; then
+    echo "This is a crypttab keyscript; cryptsetup runs it." >&2
+    exit 1
+fi
+
+KM=/usr/libexec/wild-keyseal/km-seal
+PIN_KEYSCRIPT=/usr/share/wild-unlock/keyscript
+WORK=/run/wild-keyseal
+# The KeyMint Configure this boot sends first wins for the whole boot. A
+# new key records the values it was made under, and later boots send those,
+# so an A/B rollback never makes the key look newer than the system.
+OS_VERSION=170000
+OS_PATCHLEVEL=202610
+SRC=$CRYPTTAB_SOURCE
+
+LOG=/run/wildos/keyseal.log
+log() { echo "wild-keyseal: $*" >&2; }
+
+pin() { exec "$PIN_KEYSCRIPT" "$@"; }
+
+# cryptroot runs the keyscript again when the key it printed was refused.
+[ "${CRYPTTAB_TRIED:-0}" -gt 0 ] && pin "$@"
+# A new phone choosing its PIN (wildos-data): there is no volume to seal
+# for yet. The chip is enrolled once it exists (init-premount/wild-keyseal).
+[ -n "${WILD_UNLOCK_MODE:-}" ] && pin "$@"
+
+umask 077
+rm -rf "$WORK"
+mkdir -p "$WORK" /run/wildos
+# The initramfs console is gone by the time anyone looks; /run moves to the
+# running system, so this start's story is kept there.
+exec 2>>"$LOG"
+log "start $(date +%T 2>/dev/null)"
+
+trusty_ready() {
+    for m in trusty_core trusty_ipc trusty_virtio; do
+        modprobe -q "$m" 2>/dev/null
+    done
+    i=0
+    while [ ! -c /dev/trusty-ipc-dev0 ] && [ $i -lt 100 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    [ -c /dev/trusty-ipc-dev0 ] || { log "no /dev/trusty-ipc-dev0"; return 1; }
+}
+
+# Our token, as cryptsetup exports it: one line of JSON we wrote ourselves.
+token_id=""
+token=""
+find_token() {
+    for id in $(cryptsetup luksDump "$SRC" 2>/dev/null | sed -n 's/^  \([0-9][0-9]*\): wildos-keymint$/\1/p'); do
+        t=$(cryptsetup token export --token-id "$id" "$SRC" 2>/dev/null) || continue
+        token_id=$id
+        token=$t
+        return 0
+    done
+    return 1
+}
+
+field() {
+    printf '%s' "$token" | tr -d '\n' | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
+}
+
+hex_of() { od -An -tx1 -v "$1" | tr -d ' \n'; }
+
+unseal() {
+    field blob | base64 -d > "$WORK/blob" 2>/dev/null || return 1
+    field sealed | base64 -d > "$WORK/sealed" 2>/dev/null || return 1
+    "$KM" configure "$(field osv)" "$(field ospl)" >&2 || return 1
+    "$KM" unseal "$WORK/blob" "$WORK/sealed" "$(field app)" "$WORK/secret" >&2 || return 1
+    [ -s "$WORK/secret" ]
+}
+
+if trusty_ready && find_token; then
+    if unseal; then
+        hex=$(hex_of "$WORK/secret")
+        rm -f "$WORK/secret"
+        : > /run/wildos/disk-sealed
+        printf '%s' "$hex"
+        exit 0
+    fi
+    log "the chip could not unseal the disk key; asking for the PIN"
+    rm -f "$WORK/secret"
+    pin "$@"
+fi
+
+# No token yet: the PIN opens the disk this once, and enrolls the chip.
+# The bench's unlock.ps1 writes the PIN into the PIN pad's own output and
+# then stops it, so a PIN that arrived counts whatever the pad's exit status.
+# On a new phone the PIN was just chosen and is passed in a file instead.
+if [ -n "${WILD_KEYSEAL_PIN_FILE:-}" ]; then
+    key=$(cat "$WILD_KEYSEAL_PIN_FILE")
+else
+    key=$("$PIN_KEYSCRIPT" "$@")
+fi
+[ -n "$key" ] || exit 1
+[ -c /dev/trusty-ipc-dev0 ] || { printf '%s' "$key"; exit 0; }
+
+enroll() {
+    uuid=$(cryptsetup luksUUID "$SRC") || return 1
+    salt=$(head -c 16 /dev/urandom | od -An -tx1 -v | tr -d ' \n')
+    app="wildos-data-v1:$uuid:$salt"
+    "$KM" configure "$OS_VERSION" "$OS_PATCHLEVEL" >&2 || return 1
+    "$KM" generate "$WORK/blob" "$app" >&2 || return 1
+    head -c 32 /dev/urandom > "$WORK/secret"
+    "$KM" seal "$WORK/blob" "$WORK/secret" "$WORK/sealed" "$app" >&2 || return 1
+    hex_of "$WORK/secret" > "$WORK/new.key"
+    rm -f "$WORK/secret"
+    # The first free keyslot. The secret is 256 random bits, so a slow KDF
+    # buys nothing and only costs start time.
+    used=$(cryptsetup luksDump "$SRC" | sed -n 's/^  \([0-9][0-9]*\): luks2$/\1/p')
+    slot=0
+    while echo "$used" | grep -qx "$slot"; do slot=$((slot + 1)); done
+    printf '%s' "$key" | cryptsetup luksAddKey --batch-mode --key-file - \
+        --new-key-slot "$slot" --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
+        "$SRC" "$WORK/new.key" || return 1
+    printf '{"type":"wildos-keymint","keyslots":["%s"],"version":"1","blob":"%s","sealed":"%s","app":"%s","osv":"%s","ospl":"%s"}' \
+        "$slot" "$(base64 -w0 < "$WORK/blob")" "$(base64 -w0 < "$WORK/sealed")" "$app" \
+        "$OS_VERSION" "$OS_PATCHLEVEL" > "$WORK/token.json"
+    if ! cryptsetup token import --json-file "$WORK/token.json" "$SRC"; then
+        cryptsetup luksKillSlot --batch-mode "$SRC" "$slot" --key-file "$WORK/new.key"
+        return 1
+    fi
+    log "the disk key is sealed by the chip in keyslot $slot"
+}
+
+if ! enroll; then
+    log "could not seal the disk key; the PIN still opens the disk"
+fi
+rm -f "$WORK/new.key" "$WORK/secret"
+printf '%s' "$key"

@@ -1,0 +1,47 @@
+{{- $architecture := or .architecture "amd64" -}}
+
+# x86_64 preview VM with Debian's generic amd64 kernel. QEMU loads
+# the kernel and initramfs itself, the way a phone's bootloader does.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: overlay
+    description: Phoc output scale and initramfs settings
+    source: overlays
+
+  # The overlay's settings defaults (92_wildos-qemu) count once compiled.
+  - action: run
+    description: Compile the emulator's settings defaults
+    chroot: true
+    command: glib-compile-schemas /usr/share/glib-2.0/schemas
+
+  - action: apt
+    description: Install the kernel
+    recommends: false
+    packages:
+      - linux-image-amd64
+
+  # Development image: root on the serial console for tools/emu.py.
+  - action: apt
+    description: Install sudo for the emulator tooling
+    recommends: false
+    packages:
+      - sudo
+
+  - action: run
+    description: Let the development user become root on the serial console
+    chroot: true
+    script: ../scripts/setup-dev-root.sh
+
+  # The bootloader QEMU starts (image/qemu-bootloader): ABL's slot rules
+  # and boot image check, then kexec into the slot's kernel.
+  - action: overlay
+    description: Stage the virtual phone's bootloader
+    source: ../qemu-bootloader
+    destination: /var/tmp/wildos-bootloader
+
+  - action: run
+    description: Build the virtual phone's bootloader
+    chroot: true
+    command: sh /var/tmp/wildos-bootloader/build.sh /var/tmp/wildos-keys/update-signing.pem

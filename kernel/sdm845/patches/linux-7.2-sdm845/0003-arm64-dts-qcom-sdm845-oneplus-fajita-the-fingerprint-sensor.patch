@@ -1,0 +1,65 @@
+From: Wild OS
+Subject: [PATCH] arm64: dts: qcom: sdm845-oneplus-fajita: the fingerprint sensor
+
+The Goodix optical sensor as OnePlus's fajita.dtsi describes it: interrupt
+on GPIO 121, reset on 35, enable on 80, the Goodix/Silead ID strap on 91,
+L22 at 3.2 V, and OnePlus's pin settings for the enable and interrupt
+lines. Not under an SPI controller: TrustZone owns that bus.
+
+diff --git a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+index 7ffcad24d..04290e53b 100644
+--- a/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
++++ b/arch/arm64/boot/dts/qcom/sdm845-oneplus-fajita.dts
+@@ -28,6 +28,27 @@ battery: battery {
+ 		constant-charge-current-max-microamp = <1800000>;
+ 	};
+ 
++	/*
++	 * Goodix GF9508 under the display. Its SPI bus belongs to TrustZone,
++	 * so it is not a child of an SPI controller here: Linux owns only the
++	 * supply, the enable, reset and ID lines and the interrupt.
++	 */
++	fingerprint {
++		compatible = "goodix,fingerprint";
++
++		interrupts-extended = <&tlmm 121 IRQ_TYPE_EDGE_RISING>;
++		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
++		enable-gpios = <&tlmm 80 GPIO_ACTIVE_HIGH>;
++		id-gpios = <&tlmm 91 GPIO_ACTIVE_HIGH>;
++
++		vdd-supply = <&vreg_l22a_3p3>;
++		goodix,vdd-microvolt = <3200000>;
++		goodix,vdd-microamp = <50000>;
++
++		pinctrl-0 = <&fp_enable_default &fp_irq_default>;
++		pinctrl-names = "default";
++	};
++
+ 	main_cam_ois: main-cam-ois-regulator {
+ 		compatible = "regulator-fixed";
+ 		regulator-name = "main_cam_ois";
+@@ -95,6 +116,24 @@ &rmi4_f12 {
+ 	touchscreen-y-mm = <148>;
+ };
+ 
++&tlmm {
++	/* OnePlus's fp_enable_init and fp_irq_init */
++	fp_enable_default: fp-enable-default-state {
++		pins = "gpio80";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-pull-up;
++		output-high;
++	};
++
++	fp_irq_default: fp-irq-default-state {
++		pins = "gpio121";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};
++
+ &wcd9340 {
+ 	qcom,micbias1-microvolt = <2700000>;
+ 	qcom,micbias2-microvolt = <2700000>;

@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "id": "org.wildos.Zignal",
+  "name": "Zignal",
+  "summary": "Private messages on the Signal network",
+  "categories": ["Messaging", "Privacy and security"],
+  "description": [
+    "Chat with anyone on Signal, end to end encrypted, from an app made for Wild OS. Use this phone as your main Signal device with its own number, or link it to the Signal account you already have.",
+    "Zignal is an independent app, not made or supported by Signal. It is built on Signal's own open source library, libsignal, and on Flare's service layer, and its source is open under the GNU AGPL.",
+    "It cannot set a Signal PIN yet, so a number registered with it has no registration lock."
+  ],
+  "developer": "Wild OS",
+  "license": "AGPL-3.0-only",
+  "version": "0.8",
+  "versionCode": 8,
+  "platform": 2,
+  "exec": "bin/zignal",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "notifications", "background", "audio", "microphone"],
+  "uses": {
+    "network": "To send and receive your messages through Signal's servers",
+    "notifications": "To tell you about new messages and let you reply from the notification",
+    "background": "To receive messages while the app is closed; Signal has no push service on Wild OS",
+    "audio": "To play voice notes",
+    "microphone": "To record a voice note, when you tap Record a voice note"
+  },
+  "background": {"args": ["--background"]},
+  "share": {"mime": ["image/*", "video/*", "audio/*", "text/plain"], "args": ["--share"]}
+}

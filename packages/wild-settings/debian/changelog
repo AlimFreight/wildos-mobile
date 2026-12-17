@@ -1,0 +1,707 @@
+wild-settings (0.6.47) trixie; urgency=medium
+
+  * A Wi-Fi network shows "private address" only when the address in
+    use is one: the Pixel's Wi-Fi keeps its own, and the network page
+    says so under Private address.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 11:00:00 +0000
+
+wild-settings (0.6.46) trixie; urgency=medium
+
+  * Wi-Fi follows the device NetworkManager has joined with: on the
+    Pixel, a Wi-Fi Aware interface left managed hid the connected network,
+    so Get connected in first-run setup could not continue.
+  * Make it yours: the preview's clock keeps time.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 10:30:00 +0000
+
+wild-settings (0.6.45) trixie; urgency=medium
+
+  * The first-run setup is the one on the setup boards: Hello with the W
+    drawing in and an Emergency call and Accessibility at hand, Before you
+    start, Get connected (the SIM, Wi-Fi with a private address, or set
+    up offline), Updates with the Orbit ring, Your choices, Add a
+    fingerprint where the sensor works, Make it yours, Getting around with
+    a short practice, and You're all set, which opens home through the W.
+  * Text size goes down to 85%.
+  * Setup runs as org.wildos.Settings.Welcome, a hidden app that asks
+    for the dark look, so the status bar stays white over it.
+  * The style setters are slots: Settings' Location, Camera and
+    Microphone switches, the theme and text size could not be changed
+    from QML before.
+  * The list of languages is read once: QML read it again for every
+    row, each time waiting on localectl, which froze the language list.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:11:59 +0000
+
+wild-settings (0.6.44) trixie; urgency=medium
+
+  * Every weight goes through Theme.weight, so the Albert Sans type
+    scale applies to the last few labels that set their own.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wild-settings (0.6.43) trixie; urgency=medium
+
+  * Developer options' drawing switches, Show layout bounds, magnification
+    and Follow typing, and Show clipboard access work.
+  * Lift to wake, Lift to check, Flip to silence, Always-on display and
+    the Calls volume work.
+  * Select to speak, Emergency location, Captions and Bubbles work.
+  * Adaptive charging: 80% until two hours before the next alarm in
+    Clock (wild-adaptive-charge, every ten minutes).
+  * Screen lock: a PIN, a password or a pattern. Changing it changes the
+    disk's, the account's and the keyring's together, and the start-up
+    unlock screen asks for the same kind. None is left off: the lock is
+    what encrypts the storage.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 20:00:00 +0000
+
+wild-settings (0.6.42) trixie; urgency=medium
+
+  * Alarm volume, sound and vibration go to Clock; emergency alert
+    vibration, navigation mode, lock screen controls and the accessibility
+    menu work.
+  * Data usage shows this month's Wi-Fi and mobile totals, counted by
+    wild-mobile; the permission pages say plainly what no app can reach.
+  * Focus: distracting apps and its schedule.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 19:00:00 +0000
+
+wild-settings (0.6.41) trixie; urgency=medium
+
+  * The greyed-out rows that this phone can do now work: USB modes (file
+    transfer, photos, tethering, MIDI) and Bluetooth and Ethernet
+    tethering, colour correction, Emergency SOS, power button ends call,
+    flash notifications, touch sounds and dial pad tones, resume media
+    after restart, show passwords, hardened memory, sensitive
+    notifications, network location (BeaconDB), open Wi-Fi notices, Wi-Fi
+    on near saved networks, per-app network access, Data Saver, always-on
+    VPN and its block, updates on mobile data, storage manager, screen
+    time, unused apps, Extreme saver and Focus.
+  * Rows for hardware or platforms the phone does not have are left off
+    instead of greyed: desktop mode without video out, spatial audio,
+    hearing aid mode, screen protector mode, fingerprint swipes, more users,
+    adb, exploit protection, Instant apps, account sync, scanning with the
+    radios off, and special app access Wild OS has no counterpart for.
+  * The board's sample apps on Network access, Unrestricted data, All files
+    access and Screen time are this phone's own apps.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wild-settings (0.6.40) trixie; urgency=medium
+
+  * The USB connection says what it offers in words ("a serial console and
+    a network link"), not the kernel's function names.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 13:45:00 +0000
+
+wild-settings (0.6.39) trixie; urgency=medium
+
+  * Camera and microphone access show on until turned off, as the shell
+    and the privacy guard now read them.
+  * Mobile network, SIMs and SIM PIN are the board's pages again, working
+    on a phone whose modem ModemManager has (the OnePlus 6T):
+    - Use SIM turns the modem on and off.
+    - Preferred network type and Allow 2G set the modem's modes; types
+      the modem does not have are greyed, and 2G only waits for Allow 2G.
+    - Select network automatically, turned off, searches for networks in
+      range to pick one by hand.
+    - Roaming and the access point name change the mobile data
+      connection. The APN comes from the SIM's carrier by default
+      (mobile-broadband-provider-info) or can be typed in. A connection
+      is made as soon as a SIM is in, so the Data tile connects.
+    - Lock SIM and Change SIM PIN ask for the SIM's PIN and say how many
+      tries are left; a SIM asking for its PIN or PUK at start can be
+      unlocked from Mobile network.
+  * Data warning and limit: wild-mobile, a new user service, counts this
+    month's mobile data from the 1st, notifies at the warning and turns
+    mobile data off at the limit. Mobile network shows the month's use.
+  * Emergency alerts: Allow alerts and the extreme, severe, missing child
+    and test switches set the modem's cell broadcast channels, kept by
+    wild-mobile across restarts. Safety and emergency's switch is the same
+    one. The shell does not show alerts yet.
+  * Rows that still cannot work say why instead of "not working on this
+    phone yet": Insert a SIM card, Unlock the SIM, Turn on Use SIM, or for
+    VoLTE and Wi-Fi calling that they need IMS, which ModemManager does
+    not do. Call volume, dial pad tones, power button ends call, Emergency
+    SOS, emergency location and driving auto-reply say what is missing.
+    The Pixel, with no modem driver, says it has no modem Wild OS can use.
+  * Prevent accidental touches switches the shell's pocket check: tap to
+    wake is ignored while the proximity sensor is covered.
+  * NFC on Connected devices says On or Off: nothing reads tags yet.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 22:30:00 +0000
+
+wild-settings (0.6.38) trixie; urgency=medium
+
+  * NFC switches through /dev/rfkill, which the session has: the sysfs
+    soft file refuses anyone without CAP_NET_ADMIN, so the switch did
+    nothing. Its glyph was missing too.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 20:40:00 +0000
+
+wild-settings (0.6.37) trixie; urgency=medium
+
+  * NFC: the switch works on phones with an NFC controller (the OnePlus
+    6T's PN553), through its rfkill block; elsewhere it says the phone
+    has no NFC. On Connected devices too, where the 6T's NFC switch now
+    sits.
+  * Wallpaper and style opens the style page itself, not a page with
+    one button leading to it, so Light and Dark are one tap away.
+  * Adding a fingerprint starts at 0% and "Touch the sensor": fprintd's
+    duplicate check reports a stage before any touch, which counted as
+    the first one.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 19:40:00 +0000
+
+wild-settings (0.6.36) trixie; urgency=medium
+
+  * Computer: "Show my screen on the computer", the switch for the
+    picture of the phone in the computer's Phone widget. Shown once the
+    phone link daemon has the feature.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 15:30:00 +0000
+
+wild-settings (0.6.35) trixie; urgency=medium
+
+  * Fingerprint, Add a fingerprint opened nothing: the setup page did not
+    load, two of its rings shared one id.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 14:50:00 +0000
+
+wild-settings (0.6.34) trixie; urgency=medium
+
+  * Computer and the pairing sheet say how pairing works now: over
+    Bluetooth and Wi-Fi, with the computer's Settings, Phone, Pair, and a
+    cable only without Wi-Fi. They still told people to plug in a cable.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 12:50:00 +0000
+
+wild-settings (0.6.33) trixie; urgency=medium
+
+  * Wallpaper and style: the wallpapers sit in rows of five, and About
+    wallpapers credits whoever made them.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 10:05:00 +0000
+
+wild-settings (0.6.32) trixie; urgency=medium
+
+  * Display > Colours is no longer greyed: Natural, Boosted and Adaptive
+    write display/colours in style.conf for the shell.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 12:40:00 +0000
+
+wild-settings (0.6.31) trixie; urgency=medium
+
+  * Developer options, Administrator access (sudo): on after a warning and
+    the PIN, which the helper checks itself as root against the account,
+    with a ten minute lockout after five wrong ones; it writes a sudoers
+    rule for the phone's user. Off at once. Depends on sudo (D108).
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 11:40:00 +0000
+
+wild-settings (0.6.30) trixie; urgency=medium
+
+  * Settings > Computer: the paired Wild OS PC with Lock computer and
+    Send files, and a switch for each feature the phone link carries,
+    held by the wildos-link daemon (org.wildos.Link version 1). Pair
+    with a computer opens pairing over the USB cable and shows the
+    six-digit code to confirm. The board's Wild OS PC page under
+    Connection preferences opens it too.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 10:00:00 +0000
+
+wild-settings (0.6.29) trixie; urgency=medium
+
+  * Dark theme and Appearance (Dark, Light, Auto) are no longer greyed:
+    they write style.conf appearance, which Wild.Ui and the shell draw
+    from. The Settings tree's rows take their colours from the theme.
+  * Battery Saver sets and reads power-profiles-daemon under its UPower
+    name. Its schedule and Turn off when charged write shell.conf
+    power/saverAt and power/saverOffWhenCharged for wild-power-saver, and
+    say so where the daemon is missing. Extreme saver says why it is
+    greyed.
+  * Wi-Fi joins WPA3-only networks, can hold a WPA2 and WPA3 network to
+    WPA3, joins networks that need no password but encrypt (OWE), and
+    joins enterprise networks: PEAP or TTLS with MSCHAPv2, user name,
+    password, anonymous identity, the phone's certificates, a certificate
+    file or no check, and the server's domain. Add network asks for the
+    security.
+  * Languages lists the locales the phone has generated and sets the
+    language and regional formats for the session and the phone, from the
+    next start. It says apps are in English until they are translated.
+  * Updates checks with wild-update check --json and shows up to date,
+    how many updates there are, or the tool's error; Install runs
+    wild-update apply. Without the tool, Check now is greyed and says why.
+  * Mobile data switches the modem's data where there is a modem. SSH
+    server starts and stops the SSH server where it is installed. Charging
+    limits to 80% where the charger driver can. Trusted credentials counts
+    the phone's certificates.
+  * Rows that cannot work yet say why in their own words instead of
+    "Not available on this phone yet".
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:39:07 +0000
+
+wild-settings (0.6.28) trixie; urgency=medium
+
+  * Battery shows the real level, charging state, how long it lasts and
+    the battery's health from UPower, not the board's 82%.
+  * Store apps can be uninstalled from App info, list as from the store,
+    and show their version, size and the permissions their manifest asks
+    for; camera, microphone and location can be changed there.
+  * Lock screen notifications: Hide silent and Don't show write the values
+    the shell now acts on.
+  * Pair new device makes the phone visible to other devices while it is
+    open, as Connected devices says.
+  * Wi-Fi hotspot, Mobile network, SIMs, Emergency contacts, App battery
+    usage, Conversations and the Camera, Microphone and Location
+    permission pages open the pages that do the work.
+  * Add network joins hidden networks.
+  * The airplane mode switch follows the pull-down tile.
+  * Auto reboot keeps the hours chosen instead of always 18.
+  * Keyboard gains Layout, Capital letters and Double space for full
+    stop; Lock screen gains Lock after the screen turns off, Power button
+    locks instantly and Require PIN to power off.
+  * The screen reader switch starts and stops Orca where it is installed.
+  * Sample figures from the board are gone: recent apps, screen time,
+    data use, accounts, passkeys, recent location access. Encryption and
+    the security update date are read from the phone, Private DNS shows
+    its host name only for a custom one, and See all apps counts them.
+  * Rows with nothing behind them say so: Battery Saver, Dark theme, Bold
+    text, Double tap to wake where the screen cannot, and the per-app
+    pages that are not tracked yet. Mobile network no longer says On for
+    a modem that is not there.
+  * Change PIN says the storage follows the new PIN where it is
+    encrypted with it.
+  * Adaptive brightness switches the shell's adaptive brightness.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:06:51 +0000
+
+wild-settings (0.6.27) trixie; urgency=medium
+
+  * App info and the app lists show Files with its Wild icon.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 09:57:23 +0000
+
+wild-settings (0.6.26) trixie; urgency=medium
+
+  * App info opens again: its page failed to load over a border the
+    lists no longer have, so Settings stayed on its home page.
+  * Customise home: the sheet starts higher when it would put the Apps
+    switch on the home indicator.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 08:08:19 +0000
+
+wild-settings (0.6.25) trixie; urgency=medium
+
+  * App info: a store app's icon at full size, as on home.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 16:44:00 +0000
+
+wild-settings (0.6.24) trixie; urgency=medium
+
+  * Night Light's Custom time: Starts and Ends to pick once it is chosen.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 16:58:38 +0000
+
+wild-settings (0.6.23) trixie; urgency=medium
+
+  * Settings home: the title and search scroll with the sections. Connected
+    devices opens the live list. Colour inversion wired. Stays upright
+    when the phone turns.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-settings (0.6.22) trixie; urgency=medium
+
+  * Notification dot on app icon and Snooze notifications wired; Navigation
+    mode says gestures only for now.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:53:49 +0000
+
+wild-settings (0.6.21) trixie; urgency=medium
+
+  * Mono audio (a WirePlumber rule) and Left and right balance wired.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:47:36 +0000
+
+wild-settings (0.6.20) trixie; urgency=medium
+
+  * Ringtone, notification and alarm sound (played when picked), Ring and
+    notifications volume, notification cooldown, charging, lock and key
+    sounds wired.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:33:28 +0000
+
+wild-settings (0.6.19) trixie; urgency=medium
+
+  * Touch and hold delay, Time to take action, Pin player in pulldown,
+    Camera with volume key and regional formats wired; Languages and
+    Bedtime open their screens; developer options wait for their switch;
+    rows the app platform cannot enforce yet are greyed.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:20:33 +0000
+
+wild-settings (0.6.17) trixie; urgency=medium
+
+  * Battery saver schedule, Turn off when charged, Lockdown in power menu
+    and Key popup wired.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:09:08 +0000
+
+wild-settings (0.6.16) trixie; urgency=medium
+
+  * Private DNS (Off, Automatic, Cloudflare, Quad9 or a host name) and
+    Allow local network discovery wired through the helper. App
+    notifications and Default apps open the live lists. Hotspot rows wait
+    for the mobile network.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:04:04 +0000
+
+wild-settings (0.6.15) trixie; urgency=medium
+
+  * Night Light, its intensity and schedule, and Extra dim wired.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:53:26 +0000
+
+wild-settings (0.6.14) trixie; urgency=medium
+
+  * Vibration and haptics wired: the master switch and strength set
+    feedbackd's max-haptic-strength; ring, notification, alarm and touch
+    vibration go through style.conf to the shell.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:44:49 +0000
+
+wild-settings (0.6.13) trixie; urgency=medium
+
+  * Wires more of the settings tree to the phone: airplane mode, battery
+    percentage, display size, animation scale, reduce motion, large
+    pointer, scramble PIN, lock screen media, auto-confirm, double press
+    power for camera, keep awake while charging, swipe typing, keyboard
+    vibration, Back sensitivity, clear learnt words. Rows the phone cannot
+    act on yet are greyed with why.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:25:46 +0000
+
+wild-settings (0.6.11) trixie; urgency=medium
+
+  * Fingerprint setup: the intro shows a phone with the print pulsing
+    where this phone's sensor is; while scanning the print is 150 points
+    in a 220 point ring and fills with the brand gradient from the
+    bottom up; done shows the whole gradient print with a small tick
+    square. Steps, copy and logic are unchanged.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 11:27:36 +0000
+
+wild-settings (0.6.10) trixie; urgency=medium
+
+  * Auto-confirm the PIN on its last digit shows as on by default.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 11:11:12 +0000
+
+wild-settings (0.6.9) trixie; urgency=medium
+
+  * The Settings tree draws its rows as slabs, with page values under
+    their labels and no chevrons; the home rows use the board's line
+    icons, 68 points high.
+  * Wi-Fi: the networks as slabs; a join shows on its row (Connecting…,
+    Getting IP address…, then Connected with the tick) with an accent
+    line sliding along the bottom, and a failed join says why in soft
+    red (Incorrect password, try again).
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-settings (0.6.8) trixie; urgency=medium
+
+  * Back buttons in fingerprint setup and Welcome are bare chevrons.
+  * The old peach accent is the theme accent (Glacier by default).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:16:55 +0000
+
+wild-settings (0.6.7) trixie; urgency=medium
+
+  * The Settings tree reaches what the older pages did again: auto-rotate,
+    double tap and tap to wake, wake for notifications, ring mode, bold
+    text, high contrast, remove animations, the keyboard's vibration,
+    autocorrect, suggestions and learning, and the Do not disturb switch.
+    Do not disturb and Modes open the Modes page with its schedules.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 18:40:00 +0000
+
+wild-settings (0.6.6) trixie; urgency=medium
+
+  * Customise home offers Colour (the Wild set, now the default), Dark and
+    Tinted; Tinted takes the accent, so the hue picker is gone. PIN
+    auto-confirm is off by default.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-settings (0.6.5) trixie; urgency=medium
+
+  * Wallpaper and style stores the accent as a colour: the picked swatch,
+    or a new wallpaper's first. A photo's five swatches are taken on the
+    phone (k-means on a 64 point copy). Settings recolours live. Theme
+    foundations from the build brief.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-settings (0.6.4) trixie; urgency=medium
+
+  * Network: NetworkManager is asked once per object (GetAll) rather than
+    once per property, without QDBusInterface's introspection. The
+    refresh runs on the GUI thread at start and on every change during a
+    scan, and asked about each access point five times over.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:30:00 +0000
+
+wild-settings (0.6.3) trixie; urgency=medium
+
+  * Fingerprint, in Privacy and security and in the Settings tree, only
+    where the sensor works (fprintd lists a device and the bridge runs):
+    the fingers added with Rename and Delete, Add a fingerprint (up to 5),
+    Unlock the phone and Show the sensor. The PIN is asked for first.
+  * Fingerprint setup from the boards: the drawing's ridges and the ring
+    fill per touch from the sensor's own count, Now the edges past the
+    centre, what to do when a touch fills nothing, then a name.
+  * First run's Fingerprint step shows where the sensor works and adds a
+    finger after the PIN.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 13:30:00 +0000
+
+wild-settings (0.6.2) trixie; urgency=medium
+
+  * Privacy and security, Screen lock: Lock after the screen turns off,
+    Power button locks instantly and Require PIN to power off.
+  * Display: a 15 second screen timeout, Wake for notifications and Tap
+    to wake.
+  * Change PIN tells the shell the new PIN's length (lock/pinLength), for
+    the PIN pad's OK key; Unlock without OK turns its auto-confirm off.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:50:00 +0000
+
+wild-settings (0.6.1) trixie; urgency=medium
+
+  * "Wi-Fi networks" shows the joined network, not the board's "Home".
+  * Rows keep their label on one line: the value elides first.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 09:40:00 +0000
+
+wild-settings (0.6.0) trixie; urgency=medium
+
+  * Settings rebuilt from the "Settings: every menu" board: all 144 pages
+    of its tree (settings-tree.js) drawn by one page (TreePage, TreeRow),
+    the home page with the title, search and the board's five cards, and
+    no wallpaper band or protection badge.
+  * TreeStore binds the tree's keys to the system (Wi-Fi, Bluetooth,
+    private address, firewall, USB lock, battery saver, dark theme, camera,
+    microphone and location, night updates, auto restart, lock screen
+    notifications, screen timeout, media volume, brightness, font size);
+    the rest keep the person's choice. Rows that open a page show its live
+    state or current choice, never sample figures.
+  * Search finds every page and row.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 23:40:00 +0000
+
+wild-settings (0.5.16) trixie; urgency=medium
+
+  * Wi-Fi password: the whole box takes the tap, so the keyboard opens on
+    the first tap.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:50:00 +0000
+
+wild-settings (0.5.15) trixie; urgency=medium
+
+  * Wi-Fi: the networks show. The Pixel 6 lists its unmanaged Wi-Fi Aware
+    interface (aware_nmi0) before wlan0, and that is the one that was
+    scanned; only a managed Wi-Fi device is used now. A spinner shows while
+    it looks.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:10:00 +0000
+
+wild-settings (0.5.14) trixie; urgency=medium
+
+  * One PIN: Change PIN changes the data partition's key too (helper
+    disk-pin, first, as it proves the old PIN), and puts it back if the
+    account password cannot be changed.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 20:15:00 +0000
+
+wild-settings (0.5.13) trixie; urgency=medium
+
+  * Home screen and icons: "Add new apps to Home" (style.conf
+    home/addNewApps, on by default), also in search.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 01:45:00 +0000
+
+wild-settings (0.5.12) trixie; urgency=medium
+
+  * Change PIN: a keyring that passwd's PAM stack already moved to the new
+    PIN counts as changed, not as still on the old one.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 01:30:00 +0000
+
+wild-settings (0.5.11) trixie; urgency=medium
+
+  * App info for Store apps: run in the background on or off, and the
+    folders the app can open, with Remove (wild-apps 0.4.0).
+  * Battery lists the apps running in the background, with a switch each.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 01:10:00 +0000
+
+wild-settings (0.5.10) trixie; urgency=medium
+
+  * Keyring as in D90: the PIN checked in Settings opens the default
+    collection over D-Bus, and Change PIN changes its password with
+    ChangeWithMasterPassword after passwd.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 00:50:00 +0000
+
+wild-settings (0.5.9) trixie; urgency=medium
+
+  * Change PIN runs passwd: PAM in Settings' own process cannot write
+    /etc/shadow. The login keyring's password follows.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 00:20:00 +0000
+
+wild-settings (0.5.8) trixie; urgency=medium
+
+  * The shell now owns the login keyring (pam_gnome_keyring at unlock):
+    Settings uses it, and moves across anything an earlier Settings kept
+    in its own collection.
+  * Change PIN, in Privacy and security, through PAM's password phase, so
+    the keyring's password changes with it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:55:00 +0000
+
+wild-settings (0.5.7.1) trixie; urgency=medium
+
+  * Updates: pull to refresh runs the update check on every build; where
+    system updates are not installed it says so.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:30:00 +0000
+
+wild-settings (0.5.7) trixie; urgency=medium
+
+  * The keyboard goes away when a search result opens and when the PIN
+    sheet closes; Wi-Fi's switch is off without Wi-Fi hardware; the
+    screen reader starts Orca the way it can run, and says what it cannot
+    do yet.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:20:00 +0000
+
+wild-settings (0.5.6) trixie; urgency=medium
+
+  * Passwords: the phone has no login keyring (it logs in without a
+    password), so Settings makes one with the PIN as its password and
+    opens it with the PIN, instead of hanging on a prompt nothing shows.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:40:00 +0000
+
+wild-settings (0.5.5) trixie; urgency=medium
+
+  * App info has per-app notification controls (long-press on a
+    notification opens it).
+  * Double-tap to wake shows only where the shell says the screen can do
+    it, in Display and Gestures.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:10:00 +0000
+
+wild-settings (0.5.4.2) trixie; urgency=medium
+
+  * Updates shows the previous version the phone keeps to go back to.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:10:00 +0000
+
+wild-settings (0.5.4.1) trixie; urgency=medium
+
+  * Updates: release notes wrap in full, "Not checked yet" before the
+    first check, a shorter Install overnight line.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:00:00 +0000
+
+wild-settings (0.5.4) trixie; urgency=medium
+
+  * Search finds Time zone; picking a zone sets it from search too.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:50:00 +0000
+
+wild-settings (0.5.3) trixie; urgency=medium
+
+  * Search puts rows whose name matches before rows found by keyword.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:30:00 +0000
+
+wild-settings (0.5.2) trixie; urgency=medium
+
+  * A page trace (wild.settings.trace) for the emulator tests.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:05:00 +0000
+
+wild-settings (0.5.1.1) trixie; urgency=medium
+
+  * Updates: whole-system updates through wild-update. The installed
+    version, an offered update with its download size and notes, background
+    download progress, Restart to update, and Install overnight. No apt:
+    the helper's refresh and upgrade are gone, and remove refuses, since
+    the system image is read-only.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-settings (0.5.1) trixie; urgency=medium
+
+  * Home cards match the board's box sizes; page fixes found offscreen.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:50:00 +0000
+
+wild-settings (0.5.0) trixie; urgency=medium
+
+  * Settings home follows board v4: Android's grouped sections with line
+    glyphs, the header and search staying put while the groups scroll.
+  * A real page for every section: Wi-Fi and internet (mobile network,
+    hotspot, aeroplane mode), Connected devices (BlueZ with a pairing
+    agent, USB), Apps (recent, defaults), Notifications (per app, history,
+    conversations), Modes (Do not disturb schedules, bedtime), Location,
+    Passwords (Secret Service and Wi-Fi), Storage, Backup (restic),
+    Safety and emergency, Accessibility, System (keyboard, gestures, date
+    and time, reset), About phone and Legal.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:30:00 +0000
+
+wild-settings (0.4.0) trixie; urgency=medium
+
+  * Pull to refresh in Updates; touch selection in password fields; Back
+    steps back through the welcome.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:30:00 +0000
+
+wild-settings (0.3.1) trixie; urgency=medium
+
+  * WILD_MOTION_SCALE slows animations for checking them.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:40:00 +0000
+
+wild-settings (0.3.0) trixie; urgency=medium
+
+  * Welcome: the last step fades and lifts out and the window fades over
+    home before it closes, instead of vanishing.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:30:00 +0000
+
+wild-settings (0.2.0) trixie; urgency=medium
+
+  * Board v3: rounded square icons, new radii, icon looks Dark (default),
+    Tinted and Colour, rounded icon shape by default.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 16:30:00 +0000
+
+wild-settings (0.1.0) trixie; urgency=medium
+
+  * First version: Settings home, Wi-Fi and internet, sound, display,
+    wallpaper and style with the home and lock screen customise pages,
+    privacy and security, battery, updates, apps and App info, and the
+    first-run welcome.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

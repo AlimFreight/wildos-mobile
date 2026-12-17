@@ -1,0 +1,35 @@
+#!/bin/sh
+# The phone's own Bluetooth address, which the stock bootloader hands over in
+# /chosen/config/bt_addr (U-Boot copies /chosen). Without it the controller
+# has Broadcom's placeholder and stays unconfigured: no adapter in BlueZ.
+#
+# udev starts this as soon as hci0 appears, which can be before the
+# controller has its firmware, so it tries again for a while. btmgmt given a
+# command on its command line waits for ever when its input is not a
+# terminal (under systemd it is /dev/null): boot never finished and
+# Bluetooth stayed off. Fed on a pipe instead, it reads commands from it;
+# replies are asynchronous, hence the pause before quit.
+set -e
+addr=$(tr -d '\0' < /proc/device-tree/chosen/config/bt_addr 2>/dev/null || true)
+case "$addr" in
+    [0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]) ;;
+    *) echo "no Bluetooth address from the bootloader" >&2; exit 0 ;;
+esac
+
+mgmt() {
+    (echo "$1"; sleep 1; echo quit) | timeout 5 btmgmt --index 0 2>&1 | tr -d '\r' || true
+}
+
+i=0
+while [ $i -lt 10 ]; do
+    # Already has it: a configured controller rejects a second set.
+    if mgmt info | grep -qi "addr $addr"; then
+        echo "Bluetooth address $addr set"
+        exit 0
+    fi
+    mgmt "public-addr $addr" >/dev/null
+    i=$((i + 1))
+    sleep 1
+done
+echo "the controller did not take the Bluetooth address" >&2
+exit 1

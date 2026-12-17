@@ -1,0 +1,8 @@
+[Unit]
+Description=Wild OS background maintenance
+
+# Upgrades, trimming and backups wait for every interactive process: a
+# tenth of the CPU and disk share of anything else when they compete.
+[Slice]
+CPUWeight=10
+IOWeight=10

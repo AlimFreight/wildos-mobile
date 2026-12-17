@@ -1,0 +1,4 @@
+# The user every Android process and the bridge run as in the fingerprint
+# sandbox (Android ran them as "system" and "nobody"). A system user of its
+# own, never the first person's uid 1000, which is Android's "system".
+u wildos-fp - "Wild OS fingerprint sandbox" /nonexistent /usr/sbin/nologin

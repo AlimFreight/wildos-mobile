@@ -1,0 +1,116 @@
+#!/bin/sh
+# Decides whether the first start of a new system is healthy, so the slot can
+# be marked good (wildos-boot-good.service, after boot-complete.target). A
+# slot that is already good is not judged again.
+#
+# Healthy means, all at once and unchanged for STABLE seconds:
+#   - the core system services are running: D-Bus, logind, polkit,
+#     NetworkManager and greetd
+#   - the phone's user is logged in, and the compositor is running in that
+#     session
+#   - the shell (org.wildos.Shell.service) is active, has drawn (it writes
+#     its state file for wildos-perfd at start, after its first frame is
+#     scheduled), and has not restarted in that time
+#
+# Not healthy: the shell's unit fails or restarts three times, the session
+# ends, or DEADLINE seconds after the system took over from the initramfs
+# it still is not healthy. This
+# script then exits non-zero, which fails boot-complete.target, and the unit
+# restarts the phone. The bootloader counts that start against the slot and
+# goes back to the previous system when the slot has no tries left.
+set -u
+
+DEADLINE=240
+STABLE=20
+SERVICES="dbus systemd-logind polkit NetworkManager greetd"
+# shellcheck source=/dev/null
+[ -r /usr/lib/wildos/update/health.conf ] && . /usr/lib/wildos/update/health.conf
+
+SLOT=/usr/lib/wildos/update/slot
+log() { echo "boot-health: $*"; }
+
+slot=$($SLOT current) || { log "no slot on the command line; nothing to judge"; exit 0; }
+case "$($SLOT info "$slot")" in
+    *successful=1*) log "slot $slot is already good"; exit 0 ;;
+esac
+log "judging the first start of slot $slot"
+
+user=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' /etc/passwd)
+uid=$(id -u "$user")
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+# The deadline counts from when systemd started on the real root, not from
+# power on: the PIN screen in the initramfs can sit there for minutes, and
+# a slot must not fail because nobody typed the PIN.
+since_us=$(systemctl show -p UserspaceTimestampMonotonic --value 2>/dev/null)
+start_s=$(( ${since_us:-0} / 1000000 ))
+
+# Clock ticks since boot at which a process started (field 22 of stat).
+started_ticks() { cut -d' ' -f22 "/proc/$1/stat" 2>/dev/null; }
+
+user_prop() {
+    systemctl --user -M "$user@" show -p "$2" --value "$1" 2>/dev/null
+}
+
+check() {
+    for s in $SERVICES; do
+        systemctl is-active --quiet "$s.service" || { reason="$s is not running"; return 1; }
+    done
+    state=$(loginctl show-user "$user" -p State --value 2>/dev/null)
+    case "$state" in
+        active|online) ;;
+        *) reason="$user is not logged in"; return 1 ;;
+    esac
+    seen_session=1
+    pgrep -u "$uid" -x wild-compositor >/dev/null || pgrep -u "$uid" -x phoc >/dev/null \
+        || { reason="no compositor"; return 1; }
+    restarts=$(user_prop org.wildos.Shell.service NRestarts)
+    [ "${restarts:-0}" -lt 3 ] || { reason="the shell restarted $restarts times"; fatal=1; return 1; }
+    active=$(user_prop org.wildos.Shell.service ActiveState)
+    [ "$active" = failed ] && { reason="the shell failed"; fatal=1; return 1; }
+    [ "$active" = active ] || { reason="the shell is $active"; return 1; }
+    pid=$(user_prop org.wildos.Shell.service MainPID)
+    [ "${pid:-0}" -gt 0 ] || { reason="the shell has no process"; return 1; }
+    statefile=/run/user/$uid/wildos/perf-state
+    [ -f "$statefile" ] || { reason="the shell has not drawn"; return 1; }
+    # The state file must be newer than this shell process.
+    hz=$(getconf CLK_TCK)
+    boot=$(sed -n 's/^btime //p' /proc/stat)
+    born=$((boot + $(started_ticks "$pid") / hz))
+    [ "$(stat -c %Y "$statefile")" -ge "$born" ] || { reason="the shell has not drawn"; return 1; }
+    return 0
+}
+
+seen_session=0
+stable_pid=""
+stable_since=0
+reason="not checked yet"
+while :; do
+    fatal=0
+    now=$(uptime_s)
+    if check; then
+        if [ "$pid" != "$stable_pid" ]; then
+            stable_pid=$pid
+            stable_since=$now
+        elif [ $((now - stable_since)) -ge "$STABLE" ]; then
+            log "healthy after ${now}s: services, session, compositor and shell (pid $pid) up for ${STABLE}s"
+            exit 0
+        fi
+    else
+        stable_pid=""
+        if [ "$seen_session" = 1 ] && [ "$reason" = "$user is not logged in" ]; then
+            fatal=1
+            reason="the session ended"
+        fi
+        if [ "$fatal" = 1 ]; then
+            log "not healthy: $reason"
+            exit 1
+        fi
+    fi
+    if [ "$now" -ge $((start_s + DEADLINE)) ]; then
+        log "not healthy ${DEADLINE}s after the system started: $reason"
+        exit 1
+    fi
+    sleep 2
+done

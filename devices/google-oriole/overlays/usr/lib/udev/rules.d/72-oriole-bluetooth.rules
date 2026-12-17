@@ -1,0 +1,3 @@
+# The BCM4389 comes up with Broadcom's placeholder address, so the kernel
+# keeps it unconfigured until it has a real one (oriole-bt-addr.service).
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci0", TAG+="systemd", ENV{SYSTEMD_WANTS}+="oriole-bt-addr.service"

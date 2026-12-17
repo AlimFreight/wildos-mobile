@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Clock
+Comment=Alarms, a timer and a stopwatch
+Exec=wild-clock
+Icon=org.wildos.Clock
+Terminal=false
+Categories=Utility;Clock;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+X-WildOS-Orientation=portrait

@@ -1,0 +1,5 @@
+# The AoC sound card appears about 20 s into boot, once the AoC firmware is
+# up. The speaker amps need their protection firmware and factory
+# calibration before anything plays, so the card pulls in the setup.
+SUBSYSTEM=="sound", KERNEL=="card*", ATTR{id}=="googleaocsndcar", \
+	TAG+="systemd", ENV{SYSTEMD_WANTS}+="oriole-speaker-setup.service"

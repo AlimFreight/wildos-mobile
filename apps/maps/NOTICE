@@ -1,0 +1,22 @@
+Wild OS Maps
+
+The Wild OS code in this directory is free software under the GNU General
+Public License, version 3 or later (LICENSE).
+
+It is built with, and its bundle contains, these works by others:
+
+CoMaps (https://codeberg.org/comaps/comaps), the map engine: drawing,
+search, routing and map downloads. Apache License 2.0. Copyright 2020
+My.com B.V. (Mail.Ru Group), 2025 Organic Maps Contributors, 2026 CoMaps
+Contributors. Its own NOTICE and LICENSE are installed beside this file as
+CoMaps-NOTICE and CoMaps-LICENSE, and the libraries it includes are listed
+in share/data/copyright.html. Wild OS changes one file of it
+(apps/maps/core/patches).
+
+eSpeak NG (https://github.com/espeak-ng/espeak-ng), the voice for spoken
+directions. GNU General Public License, version 3 or later.
+
+Map data: OpenStreetMap contributors, under the Open Database License
+(https://www.openstreetmap.org/copyright). Map files are prepared and
+served by the CoMaps project and downloaded by the app; none are in the
+bundle.

@@ -1,0 +1,14 @@
+# PIN check on the wild-shell lock screen. Authentication only: the account
+# checks need root, which the shell does not have, and the session is
+# already running (Phosh's lock screen does the same).
+#
+# No pam_gnome_keyring here: run from inside the session it writes a new
+# login keyring to disk that the running daemon does not load until it
+# restarts. The shell opens the keyring itself after a good PIN (keyring.h).
+#
+# Debian's common-auth, with nodelay: pam_unix's two second pause after a
+# wrong password made a wrong PIN feel broken. Guessing is slowed by the
+# lock screen instead (a 30 second wait after five wrong PINs).
+auth	[success=1 default=ignore]	pam_unix.so nullok nodelay
+auth	requisite			pam_deny.so
+auth	required			pam_permit.so

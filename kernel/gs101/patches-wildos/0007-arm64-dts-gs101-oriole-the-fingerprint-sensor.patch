@@ -1,0 +1,42 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-oriole: the fingerprint sensor
+
+The interrupt, reset and supply of the Goodix under-display sensor, for
+the goodix-fp driver (0006). The bus itself belongs to Trusty.
+---
+diff -u a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts	2026-11-24 10:36:02.921093820 +0000
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts	2026-11-24 10:36:02.921903186 +0000
+@@ -235,3 +235,20 @@
+ 		samsung,pin-val = <0>;
+ 	};
+ };
++
++/*
++ * The under-display fingerprint sensor. Its SPI bus belongs to the Goodix
++ * application in Trusty; Linux only has its interrupt (gpa9-2) and reset
++ * (gpp4-3, active low) lines and its supply, as in the stock device tree's
++ * /odm/goodixfp. The Exynos pin controller sets both pins' functions when
++ * the driver asks for them, so no pinctrl here either.
++ */
++/ {
++	fingerprint {
++		compatible = "goodix,g6-udfps";
++		interrupt-parent = <&gpa9>;
++		interrupts = <2 IRQ_TYPE_EDGE_RISING>;
++		reset-gpios = <&gpp4 3 GPIO_ACTIVE_LOW>;
++		vdd-supply = <&avdd_udfps>;
++	};
++};
+diff -u a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi	2026-11-24 10:36:02.920306081 +0000
++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi	2026-11-24 10:36:02.921859615 +0000
+@@ -833,7 +833,7 @@
+ 				regulator-max-microvolt = <3300000>;
+ 			};
+ 
+-			ldo27m {
++			avdd_udfps: ldo27m {
+ 				/* under-display fingerprint scanner */
+ 				regulator-name = "avdd_udfps";
+ 				regulator-min-microvolt = <2500000>;

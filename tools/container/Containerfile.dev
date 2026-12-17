@@ -1,0 +1,44 @@
+# Live development of wild-shell on a PC: Phoc runs as a window on the
+# desktop and wild-shell runs inside it, loading its QML from the repo.
+FROM docker.io/library/debian:trixie@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      cmake \
+      dbus \
+      dbus-x11 \
+      fontconfig \
+      g++ \
+      inotify-tools \
+      libglib2.0-bin \
+      libpam0g-dev \
+      libwayland-bin \
+      libwayland-dev \
+      make \
+      mesa-utils \
+      libgl1-mesa-dri \
+      libegl-mesa0 \
+      phoc \
+      qml6-module-org-kde-layershell \
+      qml6-module-qtqml-workerscript \
+      qml6-module-qtquick \
+      qml6-module-qtquick-effects \
+      qml6-module-qtquick-shapes \
+      qml6-module-qtquick-window \
+      qt6-base-dev \
+      qt6-base-private-dev \
+      qt6-declarative-dev \
+      qt6-declarative-dev-tools \
+      qt6-svg-plugins \
+      qt6-wayland \
+      qt6-wayland-dev \
+      qt6-wayland-dev-tools \
+      qt6-wayland-private-dev \
+      adwaita-icon-theme \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src

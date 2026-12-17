@@ -1,0 +1,19 @@
+[Unit]
+Description=Clock: wakes the phone for alarms and timers
+After=systemd-user-sessions.service
+
+[Service]
+# The phone's user, with the one capability a wake alarm needs. Its session
+# bus and user manager are where the ringing screen opens.
+User=1000
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+AmbientCapabilities=CAP_WAKE_ALARM
+CapabilityBoundingSet=CAP_WAKE_ALARM
+NoNewPrivileges=yes
+ExecStart=/usr/libexec/wild-clock/wild-alarmd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

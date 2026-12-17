@@ -1,0 +1,18 @@
+Source: wild-screenrec
+Section: video
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13), pkgconf, libwayland-bin, libwayland-dev, wayland-protocols,
+               libgbm-dev, libegl-dev, libgles-dev, libdrm-dev,
+               libavcodec-dev, libavformat-dev, libavutil-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-screenrec
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: Wild OS screen recorder
+ Records the screen to an MP4 for the shell's screen recording tile. The
+ compositor copies each frame into a GPU buffer; the recorder scales it
+ down on the GPU and encodes it with x264, so recording does not slow the
+ screen down.

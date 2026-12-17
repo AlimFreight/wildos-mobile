@@ -1,0 +1,4 @@
+# The shell turns the screen off when a flip cover closes over the hall
+# sensor (SW_LID), so the person at the phone may read that one switch.
+# Before 73-seat-late.rules, which turns the tag into an ACL.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Hall effect sensor", TAG+="uaccess"

@@ -1,0 +1,156 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Source: https://www.kernel.org/pub/linux/network/nfc/
+Upstream-Name: neard
+Upstream-Contact: linux-nfc@lists.01.org
+
+Files: *
+Copyright: 2011, Intel Corporation.
+License: GPL-2
+
+Files: .github/*
+Copyright: 2025, Krzysztof Kozlowski <krzk@kernel.org>
+ 2023, 2024, Linaro Ltd.
+ 2021, Canonical Ltd.
+License: GPL-2
+
+Files: ci/*
+Copyright: 2021, Canonical Ltd.
+License: GPL-2
+
+Files: ci/alpine.sh
+ ci/debian.cross-compile.sh
+Copyright: 2025, 2026, Krzysztof Kozlowski <krzk@kernel.org>
+ 2021, Canonical Ltd.
+ 2018-2021, Petr Vorel <petr.vorel@gmail.com>
+License: GPL-2
+
+Files: ci/debian.i386.sh
+Copyright: 2021, Canonical Ltd.
+ 2018-2020, Petr Vorel <petr.vorel@gmail.com>
+License: GPL-2
+
+Files: ci/debian.sanitizers.sh
+Copyright: 2025, Krzysztof Kozlowski <krzk@kernel.org>
+ 2021, Canonical Ltd.
+License: GPL-2
+
+Files: debian/*
+Copyright: 2026, Manuel Traut <manut@debian.org>
+License: GPL-2
+
+Files: doc/neard.8
+ doc/neard.conf.5
+ doc/nfctool.1
+Copyright: 2013, Intel Corporation
+License: GPL-2
+
+Files: gdbus/*
+Copyright: 2004-2011, Marcel Holtmann <marcel@holtmann.org>
+License: GPL-2+
+
+Files: include/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: include/nfc_copy.h
+Copyright: 2011, Instituto Nokia de Tecnologia
+License: ISC
+
+Files: plugins/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: plugins/nfctype1.c
+ plugins/nfctype4.c
+Copyright: 2014, Marvell International Ltd.
+ 2011, Intel Corporation.
+License: GPL-2
+
+Files: plugins/nfctype5.c
+Copyright: 2014, Marvell International Ltd.
+ 2013, Animal Creek Technologies, Inc.
+License: GPL-2
+
+Files: se/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: src/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: src/ndef-private.h
+Copyright: 2021, Canonical Ltd.
+ 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: src/netlink.c
+Copyright: 2011, Intel Corporation.
+ 2011, Instituto Nokia de Tecnologia
+ 2007, 2008, Johannes Berg <johannes@sipsolutions.net>
+License: GPL-2
+
+Files: tools/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: tools/nciattach.c
+Copyright: 2000-2001 Qualcomm Incorporated
+ 2002, 2003 Maxim Krasnyansky <maxk@qualcomm.com>
+ 2002-2010 Marcel Holtmann <marcel@holtmann.org>
+ 2015, Marvell International Ltd.
+License: GPL-2
+
+Files: tools/nfctool/display.c
+ tools/nfctool/display.h
+Copyright: 2011-2013, Intel Corporation
+ 2004-2010, Marcel Holtmann <marcel@holtmann.org>
+License: GPL-2+
+
+Files: unit/*
+Copyright: 2011-2016, Intel Corporation.
+License: GPL-2
+
+Files: unit/test-snep-read.c
+Copyright: 2013, Mobica Limited.
+License: GPL-2
+
+License: GPL-2
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License, v2, as
+ published by the Free Software Foundation
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 2 can be found in `/usr/share/common-licenses/GPL-2'.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License version 2 can be found in `/usr/share/common-licenses/GPL-2'.
+
+License: ISC
+ Permission to use, copy, modify, and/or distribute this software for any
+ purpose with or without fee is hereby granted, provided that the above
+ copyright notice and this permission notice appear in all copies.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

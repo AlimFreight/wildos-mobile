@@ -1,0 +1,8 @@
+# The YouTube engine (Rust, shared/ytengine) and FFmpeg for playback
+# (shared/media). Rust itself comes from the build image.
+libavcodec-dev
+libavformat-dev
+libavutil-dev
+qt6-multimedia-dev
+qt6-svg-dev
+libssl-dev

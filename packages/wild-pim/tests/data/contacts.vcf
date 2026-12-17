@@ -1,0 +1,31 @@
+BEGIN:VCARD
+VERSION:3.0
+PRODID:-//Apple Inc.//iPhone OS 17.0//EN
+N:Okafor;Ana;;;
+FN:Ana Okafor
+ORG:Riverside Clinic;
+item1.TEL;type=pref:+44 7700 900123
+item1.X-ABLabel:_$!<Mobile>!$_
+TEL;type=WORK;type=VOICE:020 7946 0018
+EMAIL;type=INTERNET;type=HOME:ana@example.org
+item2.ADR;type=HOME:;;12 Mill Lane;Leeds;;LS1 4AB;United Kingdom
+item2.X-ABLabel:_$!<Home>!$_
+BDAY:1604-03-14
+NOTE:Met at the\, conference\nBring the book
+X-SOCIALPROFILE;type=mastodon:https://example.social/@ana
+CATEGORIES:Family,starred
+UID:ana-1
+END:VCARD
+BEGIN:VCARD
+VERSION:2.1
+N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:M=C3=BCller;J=C3=B6rg;;;
+TEL;CELL:07700900456
+END:VCARD
+BEGIN:VCARD
+VERSION:4.0
+FN:Sam Reed
+TEL;VALUE=uri;TYPE=cell:tel:+447700900789
+PHOTO:data:image/png;base64,iVBORw0KGgo=
+X-WILDOS-STARRED:TRUE
+UID:sam-2
+END:VCARD

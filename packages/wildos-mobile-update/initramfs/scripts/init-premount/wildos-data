@@ -1,0 +1,78 @@
+#!/bin/sh
+# First start, and the start after Erase all data: the data partition has
+# no encryption header, so make a new one. The person chooses the PIN on the
+# unlock screen (twice, to be sure of it); the partition is formatted and
+# left open, and cryptroot then finds it already unlocked.
+PREREQ="udev"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /scripts/functions
+
+DATA=/dev/disk/by-partlabel/userdata
+PBKDF_MEMORY=262144
+PBKDF_ITERATIONS=4
+# shellcheck source=/dev/null
+[ -r /conf/wildos-data.conf ] && . /conf/wildos-data.conf
+
+i=0
+while [ ! -b "$DATA" ] && [ $i -lt 300 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+[ -b "$DATA" ] || exit 0
+
+cryptsetup isLuks "$DATA" && exit 0
+
+entry=$(grep -E '^data[[:space:]]' /cryptroot/crypttab 2>/dev/null | head -n1)
+key=$(echo "$entry" | awk '{ print $3 }')
+keyscript=$(echo "$entry" | awk '{ print $4 }' | tr ',' '\n' | sed -n 's/^keyscript=//p')
+[ -n "$keyscript" ] || keyscript=/usr/share/wild-unlock/keyscript
+
+ask() {
+    WILD_UNLOCK_MODE=$1 CRYPTTAB_NAME=data CRYPTTAB_SOURCE="$DATA" CRYPTTAB_KEY="$key" \
+        CRYPTTAB_OPTIONS=luks CRYPTTAB_TRIED=0 "$keyscript" "$key"
+}
+
+mode=new
+while :; do
+    pin=$(ask "$mode")
+    [ -n "$pin" ] || { mode=new; continue; }
+    again=$(ask confirm)
+    [ "$pin" = "$again" ] && break
+    mode=mismatch
+done
+
+log_begin_msg "Setting up the encrypted data partition"
+# The header is read back with the PIN before anything else: one that does
+# not open (a write the storage dropped) would leave a phone whose PIN is
+# never right. It is wiped and written again, three times at most.
+tries=0
+while :; do
+    tries=$((tries + 1))
+    # Anything left from before (an old header the PIN can no longer open).
+    wipefs -a -q "$DATA" 2>/dev/null
+    # argon2id at a fixed cost rather than a benchmark, as setup-luks did at
+    # image build: the same seconds to unlock on every start.
+    if printf '%s' "$pin" | cryptsetup luksFormat --batch-mode --type luks2 \
+        --cipher aes-xts-plain64 --key-size 512 --hash sha256 \
+        --pbkdf argon2id --pbkdf-memory "$PBKDF_MEMORY" --pbkdf-parallel 4 \
+        --pbkdf-force-iterations "$PBKDF_ITERATIONS" --label wildos-data \
+        --key-file - "$DATA" &&
+        printf '%s' "$pin" | cryptsetup open --allow-discards "$DATA" data --key-file -; then
+        break
+    fi
+    [ $tries -lt 3 ] || panic "Could not encrypt the data partition"
+    sync
+done
+mke2fs -q -t ext4 -L data -m 1 -E lazy_itable_init=1,lazy_journal_init=1 /dev/mapper/data \
+    || panic "Could not format the data partition"
+log_end_msg
+
+# The same PIN unlocks the phone once it is running: wildos-pin-sync makes
+# it the account's password (one PIN, as on Android and iOS) and deletes
+# this. /run is a private tmpfs that moves to the running system.
+mkdir -p /run/wildos
+( umask 077; printf '%s' "$pin" > /run/wildos/new-pin )

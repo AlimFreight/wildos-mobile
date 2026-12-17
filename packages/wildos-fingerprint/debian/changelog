@@ -1,0 +1,139 @@
+wildos-fingerprint (0.2.1) trixie; urgency=medium
+
+  * OnePlus 6T: the stack starts from wildos-fp-fajita.timer 45 s after
+    systemd instead of with multi-user.target. qseecomd starting while the
+    modem and Wi-Fi came up put the phone in crash dump mode once its RPMB
+    listener really registered (sdm845 kernel 10).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 14:50:00 +0000
+
+wildos-fingerprint (0.2.0) trixie; urgency=medium
+
+  * 6T bridge: the state says a finger is down before the capture starts,
+    and asks the desktop to draw the bright spot ("spot":"draw"); the
+    panel settles 200 ms, long enough for the shell to paint it.
+  * The OnePlus 6T: OnePlus's fingerprint HAL in our bridge and Qualcomm's
+    qseecomd in the same sandbox as the Pixel's stack (wildos-fp-fajita,
+    wildos-fp-fajita.service), bridged to fprintd at the same socket. The
+    bridge runs as wildos-fp; qseecomd as root with only the capabilities
+    persist and the RPMB need (wildos-fp-exec).
+  * First start builds the 6T's tree from the phone's own vendor and modem
+    partitions and wildos-android11-runtime (wildos-fp-fajita-setup); no
+    OnePlus file is in the package.
+  * The shim and the 6T's bridge built for API 30 beside the Pixel's.
+  * qseecomd's switch to Android's system user is answered as done by the
+    shim (OMAMOBILE_FP_KEEP_IDS): that uid is the phone's owner on the
+    host, and qseecomd already has only the capabilities it needs.
+  * Both bridges write the desktop's state before sending the line it goes
+    with, so Settings never reads the state from before it.
+  * The 6T's bridge gives an enroll ten minutes, not one: OnePlus's HAL
+    ends it that long after the start whatever the touches.
+  * udev: the RPMB LUN's SCSI generic node, and the 6T's touchscreen by
+    name.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 20:00:00 +0000
+
+wildos-fingerprint (0.1.10) trixie; urgency=medium
+
+  * Verify, like enroll, is allowed for a user with an active session. The
+    shell runs as a systemd user service outside the logind session, so
+    fprintd refused it the list of enrolled fingers and the lock screen
+    never offered fingerprint unlock.
+  * An upgrade no longer stops the fingerprint stack, which may start only
+    once per boot.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 13:10:00 +0000
+
+wildos-fingerprint (0.1.9) trixie; urgency=medium
+
+  * Stops in order at shutdown instead of after a 30 s timeout: unshare
+    (util-linux 2.41) has no --forward-signals and ignores TERM while it
+    waits, so the runner never heard the stop and storageproxyd was killed
+    with everything else. A new ExecStop hands TERM to the runner itself.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:30:00 +0000
+
+wildos-fingerprint (0.1.8) trixie; urgency=medium
+
+  * No hash check on Trusty's live persistent store: Trusty authenticates
+    it against the RPMB itself, and a hash recorded at a clean stop turned
+    fingerprint off after the first hang or flat battery. persist itself
+    is still checked against the original copy and is never written.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 14:40:00 +0000
+
+wildos-fingerprint (0.1.7) trixie; urgency=medium
+
+  * The TDP check follows Trusty's live store: Trusty writes its persistent
+    store during a run (on the Pixel 6, on the first), so the copy is now
+    checked against its state when the stack last stopped, recorded by
+    cleanup, instead of against persist's. persist itself is still checked
+    against the original copy and is never written.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 13:35:00 +0000
+
+wildos-fingerprint (0.1.6) trixie; urgency=medium
+
+  * wildos-fp-resetlockout: the lock screen clears the sensor's lockout
+    after a PIN unlock (pkexec, org.wildos.fingerprint.reset-lockout). The
+    helper checks the PIN with PAM before it sends RESETLOCKOUT, so nothing
+    else in the session can clear the count of failed fingers.
+  * The person at the phone may enroll their own fingers without a polkit
+    agent (Settings asks for the PIN first).
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 13:30:00 +0000
+
+wildos-fingerprint (0.1.5) trixie; urgency=medium
+
+  * The property store and the panel's local HBM control are mounted where
+    the sandbox looks for them: both paths already begin with /dev or /sys,
+    and were put at /dev/dev/... and /sys/sys/..., so no property could be
+    set (storageproxyd's fs_ready never arrived) and the HAL could not have
+    lit the fingerprint circle.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:45:00 +0000
+
+wildos-fingerprint (0.1.4) trixie; urgency=medium
+
+  * /run/wildos-fp is pass-through (0711): storageproxyd now enters the
+    sandbox root as the sandbox user, to keep CAP_SYS_RAWIO, and could not
+    get through a root-only directory.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:25:00 +0000
+
+wildos-fingerprint (0.1.3) trixie; urgency=medium
+
+  * storageproxyd keeps CAP_SYS_RAWIO, and only it: the kernel refused its
+    RPMB commands on the bsg node with EPERM without it, before anything
+    reached the RPMB.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:05:00 +0000
+
+wildos-fingerprint (0.1.2) trixie; urgency=medium
+
+  * The sandbox's directory skeleton is built with umask 022: under the
+    unit's UMask=0077 it was root-only, the sandbox user could not reach
+    /wildos, and Android's linker reported the shim as not found.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 11:55:00 +0000
+
+wildos-fingerprint (0.1.1) trixie; urgency=medium
+
+  * The property store has room for the Pixel 6's properties: one file per
+    property in a 1m tmpfs ran out of space before the stack started.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 11:40:00 +0000
+
+wildos-fingerprint (0.1.0) trixie; urgency=medium
+
+  * First version, ported from Omamobile's omamobile-fingerprint 0.1.19 for
+    the Pixel 6 (oriole): the runner, the bridge and the preload shim built
+    with the NDK against stubs (no Google files at build time), the oriole
+    device file (g6.app, the C++ KeyMint, the s6e3fc3 panel's local_hbm),
+    the RPMB through the SCSI device's bsg node (the shim rewrites
+    storageproxyd's SG_IO for it), Trusty's stores only as Wild OS-owned
+    copies in /var/lib/wildos-fp, and a sandbox: no network, the wildos-fp
+    user for every Android process, a private /dev with only the
+    fingerprint devices, everything else read-only.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:00:00 +0000

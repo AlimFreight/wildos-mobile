@@ -1,0 +1,314 @@
+#!/bin/sh
+# Android A/B slots, read and set the way the phone's bootloader keeps them.
+#
+#   slot current               the slot this system started from (a or b)
+#   slot other                 the other one
+#   slot info [a|b]            "a active=1 priority=3 tries=2 successful=0 unbootable=0"
+#   slot set-active a|b        boot this slot next, with a fresh try count
+#   slot mark-successful a|b   this slot started properly; stop counting
+#   slot mark-unbootable a|b   never start this slot again until it is rewritten
+#   slot node NAME             the device node of partition NAME
+#
+# Qualcomm's bootloader (ABL) keeps the slot state in the GPT attribute bits
+# of boot_a and boot_b: bits 48 and 49 the priority, 50 active, 51 to 53 the
+# tries left, 54 successful, 55 unbootable. Every start of a slot that is not
+# yet successful costs a try; at none left ABL marks it unbootable and starts
+# the other slot. The qemu devices' bootloader (devices/qemu-*/bootloader)
+# follows the same rules on the same bits.
+#
+# SLOT_BACKEND in /usr/lib/wildos/update/slot.conf picks how the bits are
+# written: "gpt" edits them with sfdisk (the virtual phones), "qcom" does the
+# same bits plus each _a/_b pair's type GUIDs, as ABL does (OnePlus 6T, see
+# qcom-gpt), "qbootctl" uses
+# the Qualcomm boot control tool, which also switches the boot LUN on UFS
+# phones (OnePlus 6 and 6T), and "devinfo" is Google Tensor's (Pixel 6 on):
+# its bootloader keeps the same fields in the devinfo partition instead of
+# the GPT, and has its own bootloader copy per slot on two boot LUNs.
+set -eu
+
+SLOT_BACKEND=${SLOT_BACKEND:-gpt}
+# Tries a newly active slot gets: one, as qbootctl gives on the phone.
+SLOT_TRIES=${SLOT_TRIES:-1}
+# shellcheck source=/dev/null
+[ -r /usr/lib/wildos/update/slot.conf ] && . /usr/lib/wildos/update/slot.conf
+
+die() { echo "slot: $*" >&2; exit 1; }
+
+check_slot() {
+    case "$1" in a|b) ;; *) die "slot must be a or b, not '$1'" ;; esac
+}
+
+other_of() { if [ "$1" = a ]; then echo b; else echo a; fi; }
+
+current() {
+    for arg in $(cat /proc/cmdline); do
+        case "$arg" in
+            androidboot.slot_suffix=_a) echo a; return ;;
+            androidboot.slot_suffix=_b) echo b; return ;;
+            androidboot.slot=a|androidboot.slot=b) echo "${arg#androidboot.slot=}"; return ;;
+        esac
+    done
+    # The 6T's bootloader appends more than the kernel keeps (2 KB), and
+    # androidboot.slot_suffix, the last thing it adds, is cut off. What it
+    # put earlier survives and still names the slot: vbmeta.device is the
+    # PARTUUID of the started slot's own vbmeta partition.
+    for arg in $(cat /proc/cmdline); do
+        case "$arg" in
+            androidboot.vbmeta.device=PARTUUID=*)
+                node=$(readlink -f "/dev/disk/by-partuuid/${arg#androidboot.vbmeta.device=PARTUUID=}") || continue
+                for s in a b; do
+                    [ "$(readlink -f "/dev/disk/by-partlabel/vbmeta_$s")" = "$node" ] && { echo "$s"; return; }
+                done ;;
+        esac
+    done
+    # Booted through U-Boot (the Pixel 6), the kernel gets no slot from the
+    # stock bootloader, which boots the slot its devinfo marks active.
+    if [ "$SLOT_BACKEND" = devinfo ]; then
+        for s in a b; do
+            [ "$(field "$(devinfo_info "$s")" active)" = 1 ] && { echo "$s"; return; }
+        done
+    fi
+    die "the kernel command line names no slot (androidboot.slot_suffix)"
+}
+
+# Prints "DISK PARTNO NODE ATTRS" for the partition named NAME, ATTRS being the
+# attribute string sfdisk uses ("GUID:48,50" or empty).
+find_part() {
+    name=$1
+    for disk in /sys/block/*; do
+        [ -e "$disk/device" ] || continue
+        dev=/dev/${disk##*/}
+        sfdisk -d "$dev" 2>/dev/null | while IFS= read -r line; do
+            case "$line" in
+                *"name=\"$name\""*) ;;
+                *) continue ;;
+            esac
+            node=${line%% *}
+            num=$(cat "/sys/class/block/${node##*/}/partition")
+            attrs=$(printf '%s\n' "$line" | sed -n 's/.*attrs="\([^"]*\)".*/\1/p')
+            echo "$dev $num $node $attrs"
+        done
+    done | head -n1
+}
+
+# The 64-bit attribute field's GUID-specific bits as a list of numbers.
+gpt_bits() {
+    printf '%s\n' "$1" | tr ' ' '\n' | sed -n 's/^GUID://p' | tr ',' ' '
+}
+
+gpt_other_flags() {
+    printf '%s\n' "$1" | tr ' ' '\n' | grep -v '^GUID:' | tr '\n' ' ' | sed 's/ *$//'
+}
+
+has_bit() {
+    for b in $1; do [ "$b" = "$2" ] && return 0; done
+    return 1
+}
+
+gpt_info() {
+    slot=$1
+    # shellcheck disable=SC2046 # split into its fields on purpose
+    set -- $(find_part "boot_$slot")
+    [ $# -ge 2 ] || die "no boot_$slot partition"
+    bits=$(gpt_bits "${4:-}")
+    prio=0; tries=0
+    has_bit "$bits" 48 && prio=$((prio + 1))
+    has_bit "$bits" 49 && prio=$((prio + 2))
+    has_bit "$bits" 51 && tries=$((tries + 1))
+    has_bit "$bits" 52 && tries=$((tries + 2))
+    has_bit "$bits" 53 && tries=$((tries + 4))
+    active=0; successful=0; unbootable=0
+    has_bit "$bits" 50 && active=1
+    has_bit "$bits" 54 && successful=1
+    has_bit "$bits" 55 && unbootable=1
+    echo "$slot active=$active priority=$prio tries=$tries successful=$successful unbootable=$unbootable"
+}
+
+# gpt_set SLOT active priority tries successful unbootable
+gpt_set() {
+    slot=$1 active=$2 prio=$3 tries=$4 successful=$5 unbootable=$6
+    # shellcheck disable=SC2046 # split into its fields on purpose
+    set -- $(find_part "boot_$slot")
+    [ $# -ge 2 ] || die "no boot_$slot partition"
+    disk=$1 num=$2
+    old=${4:-}
+    keep=""
+    for b in $(gpt_bits "$old"); do
+        [ "$b" -ge 48 ] && [ "$b" -le 55 ] && continue
+        keep="$keep $b"
+    done
+    bits=$keep
+    [ $((prio & 1)) -ne 0 ] && bits="$bits 48"
+    [ $((prio & 2)) -ne 0 ] && bits="$bits 49"
+    [ "$active" = 1 ] && bits="$bits 50"
+    [ $((tries & 1)) -ne 0 ] && bits="$bits 51"
+    [ $((tries & 2)) -ne 0 ] && bits="$bits 52"
+    [ $((tries & 4)) -ne 0 ] && bits="$bits 53"
+    [ "$successful" = 1 ] && bits="$bits 54"
+    [ "$unbootable" = 1 ] && bits="$bits 55"
+    attrs=$(gpt_other_flags "$old")
+    list=$(echo $bits | tr ' ' ',')
+    [ -n "$list" ] && attrs="${attrs:+$attrs }GUID:$list"
+    # In use: the kernel's view of the partitions does not change, only
+    # their attributes, so it is not asked to reread the table.
+    sfdisk --no-reread --no-tell-kernel -q --part-attrs "$disk" "$num" "$attrs" >/dev/null
+}
+
+field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+
+# Tensor's devinfo partition starts with a 128-byte record (Google's boot
+# control HAL, device/google/gs201 interfaces/boot/1.2/DevInfo.h, "taken from
+# ABL code"): magic "DEVI", u16 major and minor version, 40 unused bytes,
+# then per slot a retry count byte and a flags byte (bit 0 unbootable, 1
+# successful, 2 active, 3 fastboot_ok) and two unused bytes. Slot a's pair
+# is at offset 48, slot b's at 52. Only version 3.3 and later has them.
+devinfo_node() {
+    # slot.conf may name it; tests point it at a copy.
+    [ -n "${SLOT_DEVINFO:-}" ] && { echo "$SLOT_DEVINFO"; return; }
+    # shellcheck disable=SC2046 # split into its fields on purpose
+    set -- $(find_part devinfo)
+    [ $# -ge 3 ] || die "no devinfo partition"
+    echo "$3"
+}
+
+devinfo_byte() { od -An -tu1 -j "$2" -N1 "$1" | tr -d ' '; }
+
+devinfo_put() {
+    # printf's octal escape writes the one raw byte; conv=notrunc leaves the
+    # rest of the partition as it was.
+    printf "\\$(printf '%03o' "$3")" | dd of="$1" bs=1 seek="$2" count=1 conv=notrunc,fsync status=none
+}
+
+devinfo_check() {
+    dev=$1
+    [ "$(dd if="$dev" bs=1 count=4 status=none)" = DEVI ] || die "devinfo has no DEVI header; not touching it"
+    major=$(( $(devinfo_byte "$dev" 4) + 256 * $(devinfo_byte "$dev" 5) ))
+    minor=$(( $(devinfo_byte "$dev" 6) + 256 * $(devinfo_byte "$dev" 7) ))
+    [ $((major * 65536 + minor)) -ge $((3 * 65536 + 3)) ] || die "devinfo version $major.$minor has no slot data"
+}
+
+devinfo_off() { if [ "$1" = a ]; then echo 48; else echo 52; fi; }
+
+devinfo_info() {
+    dev=$(devinfo_node); devinfo_check "$dev"
+    off=$(devinfo_off "$1")
+    tries=$(devinfo_byte "$dev" "$off"); flags=$(devinfo_byte "$dev" $((off + 1)))
+    unbootable=$((flags & 1)); successful=$(((flags >> 1) & 1)); active=$(((flags >> 2) & 1))
+    # Tensor has no priority field; report what the GPT backend would.
+    prio=1; [ "$active" = 1 ] && prio=3; [ "$unbootable" = 1 ] && prio=0
+    echo "$1 active=$active priority=$prio tries=$tries successful=$successful unbootable=$unbootable"
+}
+
+# devinfo_set SLOT TRIES FLAGS, keeping the reserved high bits of the flags.
+devinfo_set() {
+    dev=$(devinfo_node); devinfo_check "$dev"
+    off=$(devinfo_off "$1")
+    old=$(devinfo_byte "$dev" $((off + 1)))
+    devinfo_put "$dev" "$off" "$2"
+    devinfo_put "$dev" $((off + 1)) $(( (old & 240) | $3 ))
+}
+
+# Each slot also has its own copy of the bootloader on its own boot LUN, and
+# the UFS device starts from whichever is enabled. Google's HAL switches it
+# with the vendor kernel's sysfs file. ABL also refuses to start a slot whose
+# LUN is not the enabled one, so the LUN has to follow the slot. Both copies
+# are the same version (tools in devices/google-oriole check that before any
+# flash), so either LUN starts the same bootloader.
+devinfo_boot_lun() {
+    for f in /sys/devices/platform/*.ufs/pixel/boot_lun_enabled /sys/devices/platform/*.ufs/attributes/boot_lun_enabled; do
+        [ -w "$f" ] || continue
+        if [ "$1" = a ]; then echo 1 > "$f"; else echo 2 > "$f"; fi
+        return 0
+    done
+    # Mainline kernels have no such file; the UFS query does the same.
+    if [ -e "${UFS_BSG:-/dev/bsg/ufs-bsg0}" ]; then
+        /usr/lib/wildos/update/qcom-gpt boot-lun "$1" >/dev/null
+        return
+    fi
+    echo "slot: no way to set the UFS boot LUN; it stays as it is" >&2
+}
+
+devinfo_set_active() {
+    want=$1 prev=$(other_of "$1")
+    o=$(devinfo_info "$prev")
+    # The other slot keeps successful and unbootable: it is the fallback.
+    devinfo_set "$prev" "$(field "$o" tries)" $(( $(field "$o" unbootable) | ($(field "$o" successful) << 1) ))
+    devinfo_set "$want" "$SLOT_TRIES" 4
+    devinfo_boot_lun "$want"
+}
+
+devinfo_mark() {
+    i=$(devinfo_info "$1")
+    case "$2" in
+        # A full count of tries as well (seven, as Android's boot control
+        # HAL gives): ABL counts them down at every start, and a slot at
+        # zero stops in fastboot.
+        successful) devinfo_set "$1" 7 $(( 2 | ($(field "$i" active) << 2) )) ;;
+        unbootable) devinfo_set "$1" 0 $(( 1 | ($(field "$i" active) << 2) )) ;;
+    esac
+}
+
+gpt_set_active() {
+    # No local variables in sh: gpt_set sets its own globals, so the slots
+    # are kept under names it does not use.
+    want=$1 prev=$(other_of "$1")
+    o=$(gpt_info "$prev")
+    # The other slot keeps its successful mark: it is where the bootloader
+    # falls back to when this one runs out of tries.
+    gpt_set "$prev" 0 1 "$(field "$o" tries)" "$(field "$o" successful)" "$(field "$o" unbootable)"
+    gpt_set "$want" 1 3 "$SLOT_TRIES" 0 0
+}
+
+gpt_mark_successful() {
+    i=$(gpt_info "$1")
+    gpt_set "$1" "$(field "$i" active)" "$(field "$i" priority)" "$(field "$i" tries)" 1 0
+}
+
+gpt_mark_unbootable() {
+    i=$(gpt_info "$1")
+    gpt_set "$1" "$(field "$i" active)" "$(field "$i" priority)" 0 0 1
+}
+
+cmd=${1:-}
+case "$cmd" in
+    current) current ;;
+    other) other_of "$(current)" ;;
+    node)
+        # The device node of a partition by name (boot_a, system_b...).
+        [ $# -eq 2 ] || die "usage: slot node NAME"
+        # shellcheck disable=SC2046 # split into its fields on purpose
+        set -- $(find_part "$2")
+        [ $# -ge 3 ] || die "no partition named $2"
+        echo "$3" ;;
+    info)
+        info=gpt_info; [ "$SLOT_BACKEND" = devinfo ] && info=devinfo_info
+        if [ $# -ge 2 ]; then check_slot "$2"; $info "$2"
+        else $info a; $info b; fi ;;
+    set-bits)
+        # The bootloader's own bookkeeping (and tests): every field at once.
+        [ $# -eq 7 ] || die "usage: slot set-bits a|b ACTIVE PRIORITY TRIES SUCCESSFUL UNBOOTABLE"
+        check_slot "$2"
+        gpt_set "$2" "$3" "$4" "$5" "$6" "$7" ;;
+    set-active|mark-successful|mark-unbootable)
+        [ $# -eq 2 ] || die "usage: slot $cmd a|b"
+        check_slot "$2"
+        case "$SLOT_BACKEND:$cmd" in
+            # qbootctl gives a newly active slot the boot control HAL's
+            # count of tries. The GPT on a UFS phone is not edited with
+            # anything else (sfdisk would also rewrite the backup header).
+            qbootctl:set-active) qbootctl -s "$2" ;;
+            qbootctl:mark-successful) qbootctl -m "$2" ;;
+            qbootctl:mark-unbootable) qbootctl -u "$2" ;;
+            devinfo:set-active) devinfo_set_active "$2" ;;
+            devinfo:mark-successful) devinfo_mark "$2" successful ;;
+            devinfo:mark-unbootable) devinfo_mark "$2" unbootable ;;
+            gpt:set-active) gpt_set_active "$2" ;;
+            gpt:mark-successful) gpt_mark_successful "$2" ;;
+            gpt:mark-unbootable) gpt_mark_unbootable "$2" ;;
+            qcom:*) SLOT_TRIES=$SLOT_TRIES /usr/lib/wildos/update/qcom-gpt "$cmd" "$2" ;;
+            *) die "unknown slot backend '$SLOT_BACKEND'" ;;
+        esac ;;
+    *)
+        sed -n '2,11p' "$0" >&2
+        exit 2 ;;
+esac

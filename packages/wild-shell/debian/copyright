@@ -1,0 +1,32 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wild-shell
+
+Files: *
+Copyright: 2026 Wild OS contributors
+License: GPL-3+
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Files: protocols/wlr-foreign-toplevel-management-unstable-v1.xml
+Copyright: 2018 Ilia Bozhinov
+License: MIT
+ See the file itself.
+
+Files: protocols/phosh-private.xml
+Copyright: 2019 Purism SPC
+License: MIT
+ See the file itself.
+
+Files: protocols/wlr-screencopy-unstable-v1.xml
+Copyright: 2015 Martin Peres, 2015 Jasper St. Pierre, 2015 Alexander Larsson, 2018 Simon Ser
+License: MIT
+ See the file itself.
+
+Files: assets/fonts/Fraunces-Variable.ttf
+Copyright: 2018 The Fraunces Project Authors (https://github.com/undercasetype/Fraunces)
+License: OFL-1.1
+ See assets/fonts/OFL-Fraunces.txt.
+
+Files: assets/fonts/Nunito-Variable.ttf
+Copyright: 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+License: OFL-1.1
+ See assets/fonts/OFL-Nunito.txt.

@@ -1,0 +1,4 @@
+# Emulator images: the screen never turns off by itself while someone works
+# in the VM window. tests/emu/power.py sets its own timeout.
+[org.gnome.desktop.session]
+idle-delay=uint32 0

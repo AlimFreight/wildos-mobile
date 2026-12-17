@@ -1,0 +1,62 @@
+#!/bin/sh
+# Puts wild-unlock, its fonts and images, and the input stack it needs into
+# the initramfs. Modelled on Debian's unl0kr hook.
+set -e
+
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+# evdev for input; touch controllers and display drivers used by phones we
+# support. Missing modules are skipped on kernels that do not have them.
+for mod in evdev virtio_gpu virtio_input hid_generic usbhid \
+           focaltech_fts novatek_nvt_ts rmi_i2c goodix_ts edt-ft5x06 \
+           gpi i2c_qcom_geni qcom_spmi_haptics msm; do
+    manual_add_modules "$mod" || true
+done
+
+copy_exec /usr/bin/udevadm
+copy_exec /usr/libexec/wild-unlock/wild-unlock /usr/libexec/wild-unlock/wild-unlock
+copy_exec /usr/share/wild-unlock/keyscript /usr/share/wild-unlock/keyscript
+
+mkdir -p "${DESTDIR}/usr/share/wild-unlock"
+cp -p /usr/share/wild-unlock/*.raw "${DESTDIR}/usr/share/wild-unlock/"
+# The start-up logo the screen opens and closes on, and its wallpaper, from
+# wildos-mobile-branding. Without them it opens on black, over a plain
+# background.
+boot=/usr/share/wildos/boot
+mkdir -p "${DESTDIR}$boot"
+for f in "$boot"/logo-* "$boot"/unlock-wallpaper-*; do
+    if [ -e "$f" ]; then cp -p "$f" "${DESTDIR}$boot/"; fi
+done
+for f in AlbertSans-300 AlbertSans-400 AlbertSans-480 AlbertSans-550; do
+    cp -p "/usr/share/fonts/truetype/wildos/$f.ttf" "${DESTDIR}/usr/share/wild-unlock/"
+done
+
+# libinput needs its device quirks and udev's input rules to classify
+# touchscreens. Only the input rules: the rest of rules.d (storage, sound,
+# printers, cameras) would run at boot for nothing.
+cp -pPr /usr/share/libinput "${DESTDIR}/usr/share/"
+mkdir -p "${DESTDIR}/usr/lib/udev/rules.d"
+for r in 60-input-id 60-evdev 60-persistent-input 70-mouse 70-touchpad \
+         80-libinput-device-groups 90-libinput-fuzz-override; do
+    [ -f "/usr/lib/udev/rules.d/$r.rules" ] || continue
+    cp -p "/usr/lib/udev/rules.d/$r.rules" "${DESTDIR}/usr/lib/udev/rules.d/"
+done
+
+# xkbcommon compiles the default keymap (evdev rules, pc105, us) for
+# hardware keyboards. These files give a byte-identical keymap to the full
+# set, at a ninth of its size; a screen with another layout adds its
+# symbols file here.
+xkb=/usr/share/X11/xkb
+mkdir -p "${DESTDIR}$xkb/rules" "${DESTDIR}$xkb/keycodes" "${DESTDIR}$xkb/symbols"
+cp -p "$xkb/rules/evdev" "${DESTDIR}$xkb/rules/"
+cp -pPr "$xkb/types" "$xkb/compat" "${DESTDIR}$xkb/"
+cp -p "$xkb/keycodes/evdev" "$xkb/keycodes/aliases" "${DESTDIR}$xkb/keycodes/"
+for s in pc us inet keypad altwin srvr_ctrl level3 level5 latin kpdl; do
+    cp -p "$xkb/symbols/$s" "${DESTDIR}$xkb/symbols/"
+done

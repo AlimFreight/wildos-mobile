@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Folders and files stored on this phone
+Exec=wild-files %U
+Icon=org.wildos.Files
+Terminal=false
+Categories=System;Utility;Core;FileManager;
+MimeType=inode/directory;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;

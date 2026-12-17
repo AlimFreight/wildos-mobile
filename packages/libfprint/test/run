@@ -1,0 +1,35 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Build Debian's libfprint with our patches in a Debian trixie container
+# (amd64 is fine: the driver is plain GLib) and run driver-test.py against a
+# fake bridge, then libfprint's own test suite with every driver. Needs
+# docker or podman and the network (Debian's build dependencies, and the
+# orig tarball unless build/cache has it).
+#
+#   packages/libfprint/test/run
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$here/../.." && pwd)
+engine=${WILDOS_ENGINE:-$(command -v podman >/dev/null && echo podman || echo docker)}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+WILDOS_CACHE="$repo/build/cache" "$repo/tools/fetch-upstream.sh" "$here" "$work"
+
+"$engine" run --rm -v "$here:/pkg:ro" -v "$work/src:/orig:ro" docker.io/library/debian:trixie bash -euo pipefail -c '
+  export DEBIAN_FRONTEND=noninteractive
+  sed -i "s/^Types: deb\$/Types: deb deb-src/" /etc/apt/sources.list.d/debian.sources
+  apt-get update -qq
+  apt-get build-dep -y -qq libfprint >/dev/null
+  apt-get install -y -qq patch python3-gi gir1.2-glib-2.0 >/dev/null
+  cp -r /orig /b && cd /b
+  sed -e "/^#/d" -e "/^\$/d" /pkg/patches/series | while read -r p; do patch -p1 -s < "/pkg/patches/$p"; done
+  meson setup /one -Ddrivers=omamobile_udfps -Ddoc=false -Dudev_rules=disabled \
+    -Dudev_hwdb=disabled -Dgtk-examples=false >/dev/null
+  ninja -C /one >/tmp/ninja.log 2>&1 || { tail -30 /tmp/ninja.log; exit 1; }
+  if grep -E "omamobile-udfps.*(warning|error)" /tmp/ninja.log; then exit 1; fi
+  echo "omamobile_udfps builds warning-free"
+  GI_TYPELIB_PATH=/one/libfprint LD_LIBRARY_PATH=/one/libfprint timeout 180 python3 /pkg/test/driver-test.py
+  meson setup /all -Ddrivers=all -Dgtk-examples=false -Ddoc=false >/dev/null
+  ninja -C /all >/tmp/ninja-all.log 2>&1 || { tail -30 /tmp/ninja-all.log; exit 1; }
+  meson test -C /all --timeout-multiplier 5 --print-errorlogs | tail -8
+'

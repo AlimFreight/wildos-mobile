@@ -1,0 +1,37 @@
+#!/bin/sh
+# RAUC's custom bootloader backend (bootloader-custom-backend in
+# system.conf), on the Android A/B slot bits kept by `slot`. RAUC's
+# bootnames are the slot letters.
+#
+#   get-primary | set-primary SLOT | get-state SLOT | set-state SLOT good|bad | get-current
+set -eu
+
+SLOT=/usr/lib/wildos/update/slot
+
+# Every slot change RAUC asks for goes in the journal.
+logger -t rauc-backend -- "$*" 2>/dev/null || true
+
+field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+
+case "${1:-}" in
+    get-primary)
+        for s in a b; do
+            [ "$(field "$($SLOT info "$s")" active)" = 1 ] && { echo "$s"; exit 0; }
+        done
+        $SLOT current ;;
+    set-primary)
+        $SLOT set-active "$2" ;;
+    get-state)
+        if [ "$(field "$($SLOT info "$2")" unbootable)" = 1 ]; then echo bad; else echo good; fi ;;
+    set-state)
+        case "${3:-}" in
+            good) $SLOT mark-successful "$2" ;;
+            bad) $SLOT mark-unbootable "$2" ;;
+            *) echo "rauc-backend: state must be good or bad" >&2; exit 1 ;;
+        esac ;;
+    get-current)
+        $SLOT current ;;
+    *)
+        echo "rauc-backend: unknown command '${1:-}'" >&2
+        exit 1 ;;
+esac

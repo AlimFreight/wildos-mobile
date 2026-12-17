@@ -1,0 +1,11 @@
+[Unit]
+Description=Hand the start-up screen over to the Wild OS shell
+After=systemd-user-sessions.service plymouth-quit-wait.service wildos-pin-sync.service
+
+[Service]
+# Not oneshot: it waits for the shell, and nothing should wait for it.
+Type=simple
+ExecStart=/usr/libexec/wild-boot-handover
+
+[Install]
+WantedBy=multi-user.target

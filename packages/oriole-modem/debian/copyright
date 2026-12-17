@@ -1,0 +1,22 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: oriole-modem
+
+Files: src/* conf/* test/*
+Copyright: 2026 Wild OS
+           2020 Samsung Electronics (the SIT boot protocol, from cpboot_v3)
+License: Apache-2.0
+ On Debian systems the full text is in /usr/share/common-licenses/Apache-2.0.
+ See src/NOTICE.
+
+Files: files/*
+Copyright: pixel6-mainline-nura contributors
+License: GPL-3.0-or-later
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Files: files/run-oriole-persist.mount
+Copyright: pixel6-mainline-nura contributors
+License: MIT
+
+Files: debian/*
+Copyright: Wild OS
+License: GPL-3.0-or-later

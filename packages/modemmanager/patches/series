@@ -1,0 +1,4 @@
+# Applied in order by debian/rules (the source is fetched fresh, upstream.conf).
+0001-intel-XMM7360-fix-big-endian-handling-of-ASN-integer.patch
+0002-core-sit-port-type.patch
+0003-plugin-shannon.patch

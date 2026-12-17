@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copies the firmware the Pixel 6's drivers load (AoC, Wi-Fi and Bluetooth,
+# speaker amps, haptics) and the sensor registry from the phone's own
+# Android vendor partition into /var/lib/wildos/firmware, which the
+# initramfs binds over /usr/lib/firmware/updates. Google's files are never
+# part of the system image: each phone uses its own copy, as droid-juicer
+# does on Qualcomm phones. Runs before udev loads any driver; does nothing
+# once the copy is made.
+#
+#   oriole-firmware [--dest DIR] [--force]
+import argparse, os, shutil, struct, subprocess, sys, tempfile
+
+SUPER = "/dev/disk/by-partlabel/super"
+DEST = "/var/lib/wildos/firmware"
+MARK = ".oriole-firmware"
+# As firmware-wildos-oriole had them (pixel6-mainline-nura's list), and the
+# cs35l41 files under the names that driver asks for.
+FILES = ["aoc.bin", "fw_bcmdhd.bin", "fw_bcmdhd.map", "bcmdhd.cal", "bcmdhd_clm.blob",
+         "cs40l20.bin", "cs40l25a_clab.wmfw", "cs40l25a_clab.bin", "cs40l25a_cal.wmfw",
+         "cs40l25a_cal.bin", "cs40l25a_par.wmfw", "cs40l25a_par.bin",
+         "brcm/BCM.hcd", "brcm/BTFW_B.hcd", "brcm/BTFW_D.hcd"]
+RENAMES = {}
+for x in ("prot", "cali", "diag"):
+    RENAMES[f"cs35l41-dsp1-spk-{x}.wmfw"] = f"cirrus/cs35l41-dsp1-spk-{x}-oriole.wmfw"
+    RENAMES[f"cs35l41-dsp1-spk-{x}.bin"] = f"cirrus/cs35l41-dsp1-spk-{x}-oriole.bin"
+    RENAMES[f"R-cs35l41-dsp1-spk-{x}.bin"] = f"cirrus/cs35l41-dsp1-spk-{x}-oriole-r.bin"
+# Read by oriole-usf-setup.
+SENSORS = ["oriole_dvt.reg", "append/motion_state.reg"]
+
+
+def log(msg):
+    print(f"oriole-firmware: {msg}", file=sys.stderr, flush=True)
+
+
+def vendor_extents(dev):
+    """The vendor partition's (start sector, sectors) in super, read from
+    its liblp metadata: the slot with extents, a first."""
+    with open(dev, "rb") as f:
+        f.seek(4096)
+        g = f.read(4096)
+        if struct.unpack_from("<I", g, 0)[0] != 0x616C4467:
+            raise SystemExit("super has no liblp geometry")
+        max_size = struct.unpack_from("<I", g, 40)[0]
+        f.seek(3 * 4096)
+        m = f.read(max_size)
+    if struct.unpack_from("<I", m, 0)[0] != 0x414C5030:
+        raise SystemExit("super has no liblp metadata")
+    hsize = struct.unpack_from("<I", m, 8)[0]
+    parts, exts = (struct.unpack_from("<III", m, 80 + 12 * i) for i in range(2))
+
+    def entry(d, i):
+        return m[hsize + d[0] + i * d[2]: hsize + d[0] + (i + 1) * d[2]]
+    extents = [struct.unpack_from("<QIQI", entry(exts, i)) for i in range(exts[1])]
+    found = {}
+    for i in range(parts[1]):
+        e = entry(parts, i)
+        name = e[:36].split(b"\0")[0].decode()
+        first, count = struct.unpack_from("<II", e, 40)
+        # Linear extents only (target type 0): (sectors, physical sector).
+        found[name] = [(extents[j][2], extents[j][0]) for j in range(first, first + count)
+                       if extents[j][1] == 0]
+    for name in ("vendor_a", "vendor_b"):
+        if found.get(name):
+            return name, found[name]
+    raise SystemExit("no vendor partition in super")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dest", default=DEST)
+    ap.add_argument("--force", action="store_true")
+    args = ap.parse_args()
+    if os.path.exists(os.path.join(args.dest, MARK)) and not args.force:
+        return
+    name, extents = vendor_extents(SUPER)
+    table, pos = [], 0
+    for start, sectors in extents:
+        table.append(f"{pos} {sectors} linear {os.path.realpath(SUPER)} {start}")
+        pos += sectors
+    dm = "oriole-vendor"
+    subprocess.run(["dmsetup", "remove", "--noudevsync", dm], capture_output=True)
+    subprocess.run(["dmsetup", "create", "--readonly", "--noudevsync", dm],
+                   input="\n".join(table) + "\n", text=True, check=True)
+    # devtmpfs makes /dev/dm-N whether udev runs yet or not.
+    minor = subprocess.run(["dmsetup", "info", "-c", "--noheadings", "-o", "minor", dm],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    mnt = tempfile.mkdtemp(prefix="oriole-vendor-", dir="/run")
+    try:
+        subprocess.run(["mount", "-t", "ext4", "-o", "ro,noload", f"/dev/dm-{minor}", mnt], check=True)
+        try:
+            os.makedirs(args.dest, exist_ok=True)
+            copied = 0
+            for src, dst in [(f, f) for f in FILES] + list(RENAMES.items()):
+                s = os.path.join(mnt, "firmware", src)
+                if not os.path.isfile(s):
+                    log(f"{name} has no firmware/{src}")
+                    continue
+                d = os.path.join(args.dest, dst)
+                os.makedirs(os.path.dirname(d), exist_ok=True)
+                shutil.copyfile(s, d + ".new")
+                os.replace(d + ".new", d)
+                copied += 1
+            for reg in SENSORS:
+                s = os.path.join(mnt, "etc/sensors/registry", reg)
+                if os.path.isfile(s):
+                    d = os.path.join(args.dest, "oriole-sensors", os.path.basename(reg))
+                    os.makedirs(os.path.dirname(d), exist_ok=True)
+                    shutil.copyfile(s, d)
+            build = ""
+            try:
+                with open(os.path.join(mnt, "build.prop"), errors="replace") as f:
+                    for line in f:
+                        if line.startswith("ro.vendor.build.id="):
+                            build = line.split("=", 1)[1].strip()
+            except OSError:
+                pass
+        finally:
+            subprocess.run(["umount", mnt])
+    finally:
+        os.rmdir(mnt)
+        subprocess.run(["dmsetup", "remove", "--noudevsync", dm], capture_output=True)
+    if copied < len(FILES):
+        raise SystemExit(f"only {copied} firmware files in {name}; not marking the copy done")
+    with open(os.path.join(args.dest, MARK), "w") as f:
+        f.write(f"{name} {build}\n")
+    log(f"copied {copied} files from {name} ({build or 'unknown build'})")
+
+
+main()

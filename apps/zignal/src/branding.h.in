@@ -1,0 +1,6 @@
+#pragma once
+
+// Generated from wildapp.json by CMake; edit that file, not this one.
+#define ZIGNAL_APP_ID "@ZIGNAL_APP_ID@"
+#define ZIGNAL_APP_NAME "@ZIGNAL_APP_NAME@"
+#define ZIGNAL_APP_VERSION "@ZIGNAL_APP_VERSION@"

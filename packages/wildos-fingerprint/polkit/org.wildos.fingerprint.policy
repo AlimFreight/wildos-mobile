@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Wild OS</vendor>
+  <!-- The helper checks the PIN itself; polkit only lets the person at the
+       phone start it. -->
+  <action id="org.wildos.fingerprint.reset-lockout">
+    <description>Clear the fingerprint sensor's lockout after the PIN</description>
+    <message>The lock screen needs permission to clear the fingerprint lockout</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/wildos-fp/wildos-fp-resetlockout</annotate>
+  </action>
+</policyconfig>

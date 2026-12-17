@@ -1,0 +1,44 @@
+Description: panfrost: Google Tensor gs101's Mali-G78 MP20
+ GPU ID 0x9202, Valhall v9 with the job manager like the G57 Mesa already
+ knows. Tile CRCs (transaction elimination) corrupt rendering on it, so
+ they are off for this model. After pixel6-mainline-nura's
+ gs101-panfrost-g78.patch for Mesa 26.2, fitted to Debian's 25.0.7.
+Forwarded: no
+diff -ru a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
+--- a/src/gallium/drivers/panfrost/pan_resource.c	2026-11-23 19:31:12.731177600 +0000
++++ b/src/gallium/drivers/panfrost/pan_resource.c	2026-11-23 19:31:12.759443881 +0000
+@@ -535,6 +535,9 @@
+    unsigned bytes_per_pixel = MAX2(pres->base.nr_samples, 1) *
+                               util_format_get_blocksize(pres->base.format);
+ 
++   if (dev->model->quirks.no_crc)
++      return false;
++
+    return pres->base.bind & PIPE_BIND_RENDER_TARGET && panfrost_is_2d(pres) &&
+           bytes_per_pixel <= bytes_per_pixel_max &&
+           pres->base.last_level == 0 && !(dev->debug & PAN_DBG_NO_CRC);
+diff -ru a/src/panfrost/lib/pan_props.c b/src/panfrost/lib/pan_props.c
+--- a/src/panfrost/lib/pan_props.c	2026-11-23 19:31:12.712400033 +0000
++++ b/src/panfrost/lib/pan_props.c	2026-11-23 19:31:12.759254817 +0000
+@@ -67,6 +67,8 @@
+         MODEL(0x7402, 0, "G52 r1", "TGOx", HAS_ANISO,         16384, {}),
+         MODEL(0x9091, 0, "G57",    "TNAx", HAS_ANISO,         16384, {}),
+         MODEL(0x9093, 0, "G57",    "TNAx", HAS_ANISO,         16384, {}),
++        /* Google Tensor (gs101): Mali-G78 MP20 */
++        MODEL(0x9202, 0, "G78",    "TBOx", HAS_ANISO,         16384, { .no_crc = true }),
+ 
+         MODEL(0xa867, 0, "G610",   "TVIx", HAS_ANISO,         32768, {}),
+         MODEL(0xac74, 0, "G310",   "TVAx", HAS_ANISO,         16384, {}),
+diff -ru a/src/panfrost/lib/pan_props.h b/src/panfrost/lib/pan_props.h
+--- a/src/panfrost/lib/pan_props.h	2026-11-23 19:31:12.697579455 +0000
++++ b/src/panfrost/lib/pan_props.h	2026-11-23 19:31:12.759166874 +0000
+@@ -72,6 +72,9 @@
+        * size for the entire framebuffer be selected by the driver
+        */
+       bool no_hierarchical_tiling;
++
++      /* Transaction elimination (tile CRCs) corrupts rendering. */
++      bool no_crc;
+    } quirks;
+ };
+ 

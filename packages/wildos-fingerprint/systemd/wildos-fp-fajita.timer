@@ -1,0 +1,17 @@
+# The OnePlus 6T's fingerprint stack starts 45 s after systemd, not during
+# the boot. Since sdm845 kernel 10 qseecomd's RPMB listener really
+# registers with TrustZone, and starting it while the modem, Wi-Fi and DSPs
+# were still coming up put the phone in Qualcomm crash dump mode
+# (2026-12-09, twice). Started by hand a few minutes into a boot it never
+# did. The lock screen takes the PIN until it is up.
+[Unit]
+Description=Start the Wild OS fingerprint stack once the phone has started
+ConditionFirmware=device-tree-compatible(oneplus,fajita)
+
+[Timer]
+OnStartupSec=45s
+AccuracySec=1s
+Unit=wildos-fp-fajita.service
+
+[Install]
+WantedBy=timers.target

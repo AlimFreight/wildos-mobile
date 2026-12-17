@@ -1,0 +1,22 @@
+#!/bin/sh
+# Writes to the journal what the phone is doing while it is hot (any
+# thermal zone at 70 C or more), every 15 s: the hottest zone, the battery
+# and charger, and the busiest processes. Silent otherwise. The Pixel shut
+# itself down at 110 C on 2026-11-27 with nothing in the journal to say
+# what had heated it; this is what a bug report needs to say why.
+set -u
+while :; do
+    hot=0 name=
+    for z in /sys/class/thermal/thermal_zone*; do
+        t=$(cat "$z/temp" 2>/dev/null) || continue
+        case "$(cat "$z/type")" in *battery*) continue ;; esac
+        [ "$t" -gt "$hot" ] && { hot=$t; name=$(cat "$z/type"); }
+    done
+    if [ "$hot" -ge 70000 ]; then
+        bat=$(cat /sys/class/power_supply/*battery*/temp 2>/dev/null | head -1)
+        status=$(cat /sys/class/power_supply/*battery*/status 2>/dev/null | head -1)
+        busy=$(ps -eo pcpu=,comm= --sort=-pcpu | head -4 | awk '{printf "%s %s%%, ", $2, $1}')
+        echo "hot: $name $((hot / 1000)) C, battery $((${bat:-0} / 10)) C $status; busiest: ${busy%, }"
+    fi
+    sleep 15
+done

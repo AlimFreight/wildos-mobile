@@ -1,0 +1,19 @@
+VPN for Wild OS
+Copyright (C) 2026 Wild OS
+Licence: GNU General Public License, version 3 or later (LICENSES/GPL-3.0-or-later.txt)
+
+It builds on:
+
+Bitmask VPN, LEAP Encryption Access Project (https://0xacab.org/leap/bitmask-vpn), GPL-3.0-or-later
+  src/leap.cpp ports the provider bootstrap of pkg/vpn/bonafide
+  (eip_service.go, gateways.go, auth_anon.go) and the OpenVPN options of
+  pkg/vpn/openvpn.go, at commit c51754337dcfa75e388574c29bc1d085f60ee63f.
+  data/riseup-ca.crt is Riseup's root certificate as Bitmask ships it
+  (providers/riseup/riseup-ca.crt).
+  Copyright (C) 2018-2026 LEAP and the Bitmask contributors.
+
+The tunnels themselves are run by NetworkManager and its OpenVPN plugin,
+and by the kernel's WireGuard, all part of the phone.
+
+RiseupVPN is a service of Riseup Networks. "Riseup" names the provider the
+app connects to; this app is not made, run or endorsed by Riseup or LEAP.

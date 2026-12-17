@@ -1,0 +1,12 @@
+[Unit]
+Description=Copy the modem's configuration tree from the modem partition
+After=local-fs.target
+Before=tqftpserv.service rmtfs.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/fajita-modem-files
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

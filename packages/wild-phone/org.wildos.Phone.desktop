@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Phone
+Comment=Make and answer calls
+Exec=wild-phone %u
+Icon=org.wildos.Phone
+Terminal=false
+Categories=Network;Telephony;
+MimeType=x-scheme-handler/tel;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait

@@ -1,0 +1,35 @@
+Source: wild-photos
+Section: graphics
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-multimedia-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-photos
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         libqt6sql6-sqlite,
+         qml6-module-qtmultimedia,
+         qml6-module-qtquick,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript,
+         qt6-image-formats-plugins,
+         qt6-svg-plugins,
+         qt6-wayland,
+         xdg-user-dirs
+Recommends: wildos-mobile-branding
+Suggests: cups-client
+Description: Wild OS Photos
+ The Wild OS photo library. Shows the pictures and videos stored on the
+ phone by day and by album, and shares photos with location and camera
+ details removed.

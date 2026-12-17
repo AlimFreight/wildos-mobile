@@ -1,0 +1,1155 @@
+#!/usr/bin/env python3
+"""Builds Wild OS platform apps and publishes them as a signed repository.
+
+Keys (docs/store-hosting.md):
+
+    tools/wild-app-repo keygen KEYDIR
+        Development only: a root key, a signing key and the root's
+        certificate for it, in KEYDIR (under build/, never in git).
+    tools/wild-app-repo root-keygen OUT          the offline root key pair
+    tools/wild-app-repo signing-keygen OUT       an online signing key pair
+    tools/wild-app-repo certify --root KEY --pub PUB --serial N [--days 365] --out CERT
+        The root certifies a signing key. Run on the offline machine.
+    tools/wild-app-repo revoke --root KEY --site SITE (--cert CERT | --key-id ID) [--reason R]
+        The root revokes a signing key: adds it to SITE/keys/revocations.json.
+    tools/wild-app-repo keyid PUB
+
+Apps:
+
+    tools/wild-app-repo build --out STAGE [--badges FILE] [--arch ARCH] APPDIR...
+        Builds each app (in-tree source, or source.json pinning an external
+        git commit) twice in separate directories, runs its tests, and
+        writes the bundle and its catalogue entry to STAGE. The bundle is
+        marked reproducible only if both builds match byte for byte.
+    tools/wild-app-repo publish --site SITE --channel CH --key KEY --cert CERT STAGE...
+        Signs the staged bundles and writes a new index for the channel.
+        Re-signs every listed bundle when the signing key has changed.
+        With --root ROOT.pub (and --description, --homepage, --mirror) it
+        also writes SITE/wild-repo.json, which phones read to add the site
+        as a source; once that exists every publish keeps it up to date.
+    tools/wild-app-repo describe --site SITE [--root PUB]... [--name N] [--title T]
+                                 [--description D] [--homepage URL] [--mirror URL]...
+        Writes or changes SITE/wild-repo.json (docs/custom-repos.md).
+    tools/wild-app-repo promote --site SITE --from staging --to stable --key KEY --cert CERT
+    tools/wild-app-repo rollback --site SITE --channel CH --to SEQUENCE --key KEY --cert CERT
+    tools/wild-app-repo resign --site SITE --channel CH --key KEY --cert CERT
+        Same catalogue, new sequence and expiry (run at least weekly).
+    tools/wild-app-repo verify [--root PUB] --channel CH SITE_OR_URL
+        Checks a channel the way a phone does. Without --root, against the
+        roots the site's wild-repo.json names, as a phone adding it does.
+    tools/wild-app-repo synth --count N --out SITE --key KEY --cert CERT
+        A repository of N made-up apps, for measuring the index.
+    tools/wild-app-repo devkey-deb --root PUB --url URL --out DIR
+    tools/wild-app-repo devlocation-deb [--latitude L --longitude L] --out DIR
+        wild-dev-location: a fixed GeoClue position for emulator images only.
+
+KEY may be a file or a pkcs11: URI (OpenSSL's pkcs11 provider). Run it
+where the apps can be built: the build container has cmake, Qt 6,
+OpenSSL and dpkg-deb. See docs/platform.md and docs/store-hosting.md.
+"""
+
+import argparse
+import base64
+import datetime
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INDEX_FORMAT = 2
+CERT_TYPE = "org.wildos.apps.signing-key"
+INDEX_TYPE = "org.wildos.apps.index"
+REVOCATIONS_TYPE = "org.wildos.apps.revocations"
+BUNDLE_TYPE = "org.wildos.apps.bundle"
+CHANNELS = ("stable", "staging")
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+
+
+def iso(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def compact(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def unb64(text):
+    return base64.b64decode(text, validate=True)
+
+
+def write_bytes(path, data):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def read_json(path):
+    with open(path, "rb") as f:
+        return json.loads(f.read())
+
+
+def openssl_key_args(key):
+    if key.startswith("pkcs11:"):
+        return ["-provider", "pkcs11", "-provider", "default", "-inkey", key]
+    return ["-inkey", key]
+
+
+def sign_bytes(key, data):
+    """Raw 64-byte Ed25519 signature of data."""
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(data)
+        f.flush()
+        return run(["openssl", "pkeyutl", "-sign", "-rawin", *openssl_key_args(key), "-in", f.name],
+                   capture_output=True).stdout
+
+
+def verify_bytes(pub_pem, data, sig):
+    with tempfile.TemporaryDirectory() as d:
+        for name, content in (("pub", pub_pem), ("msg", data), ("sig", sig)):
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(content)
+        r = subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", os.path.join(d, "pub"),
+                            "-in", os.path.join(d, "msg"), "-sigfile", os.path.join(d, "sig")],
+                           capture_output=True)
+        return r.returncode == 0
+
+
+def public_pem(key):
+    if key.endswith(".pub"):
+        with open(key, "rb") as f:
+            return f.read()
+    if key.startswith("pkcs11:"):
+        return run(["openssl", "pkey", "-provider", "pkcs11", "-provider", "default", "-in", key, "-pubout"],
+                   capture_output=True).stdout
+    return run(["openssl", "pkey", "-in", key, "-pubout"], capture_output=True).stdout
+
+
+def key_id(pub_pem):
+    """SHA-256 of the DER SubjectPublicKeyInfo, as the phone computes it."""
+    der = run(["openssl", "pkey", "-pubin", "-outform", "DER"], input=pub_pem, capture_output=True).stdout
+    return sha256_bytes(der)
+
+
+def envelope(key, key_ident, payload):
+    """A signed document in one file, so it can be swapped in one write:
+    the payload (compact JSON, so one line), then a line of signatures over
+    exactly those bytes. Plain text, so a CDN's compression works on it."""
+    if b"\n" in payload:
+        sys.exit("a signed payload must be one line")
+    sigs = compact({"signatures": [{"keyId": key_ident, "sig": b64(sign_bytes(key, payload))}]})
+    return payload + b"\n" + sigs + b"\n"
+
+
+def open_envelope(data):
+    payload, _, rest = data.partition(b"\n")
+    sigs = json.loads(rest) if rest.strip() else {}
+    return payload, {s["keyId"]: unb64(s["sig"]) for s in sigs.get("signatures", [])}
+
+
+def gen_key(path):
+    old = os.umask(0o077)
+    try:
+        run(["openssl", "genpkey", "-algorithm", "ed25519", "-out", path])
+    finally:
+        os.umask(old)
+    pub = os.path.splitext(path)[0] + ".pub"
+    run(["openssl", "pkey", "-in", path, "-pubout", "-out", pub])
+    return pub
+
+
+def make_cert(root_key, pub_pem, serial, days, repository, channels):
+    start = now()
+    body = {
+        "format": 1,
+        "type": CERT_TYPE,
+        "repository": repository,
+        "keyId": key_id(pub_pem),
+        "publicKey": pub_pem.decode(),
+        "serial": serial,
+        "notBefore": iso(start),
+        "notAfter": iso(start + datetime.timedelta(days=days)),
+        "channels": sorted(channels),
+        "rootKeyId": key_id(public_pem(root_key)),
+    }
+    payload = compact(body)
+    return {"certificate": b64(payload), "signature": b64(sign_bytes(root_key, payload))}
+
+
+def cert_body(cert):
+    return json.loads(unb64(cert["certificate"]))
+
+
+# Keys
+
+
+def keygen(args):
+    os.makedirs(args.keydir, exist_ok=True)
+    root = os.path.join(args.keydir, "root.key")
+    signing = os.path.join(args.keydir, "signing-1.key")
+    cert = os.path.join(args.keydir, "signing-1.cert")
+    if os.path.exists(root):
+        print("kept", root)
+        return
+    gen_key(root)
+    pub = gen_key(signing)
+    with open(pub, "rb") as f:
+        c = make_cert(root, f.read(), 1, 365, args.repository, CHANNELS)
+    write_bytes(cert, compact(c))
+    print("made development root", root, "and signing key", signing, "with", cert)
+
+
+def root_keygen(args):
+    print("made", gen_key(args.out), "from", args.out)
+
+
+def signing_keygen(args):
+    pub = gen_key(args.out)
+    with open(pub, "rb") as f:
+        print("made", args.out, "and", pub, "key id", key_id(f.read()))
+
+
+def certify(args):
+    with open(args.pub, "rb") as f:
+        c = make_cert(args.root, f.read(), args.serial, args.days, args.repository, args.channels.split(","))
+    write_bytes(args.out, compact(c))
+    b = cert_body(c)
+    print("certified", b["keyId"], "serial", b["serial"], "until", b["notAfter"])
+
+
+def revoke(args):
+    path = os.path.join(args.site, "keys", "revocations.json")
+    root_pub = public_pem(args.root)
+    body = {"format": 1, "type": REVOCATIONS_TYPE, "serial": 0, "revoked": [], "minimumSerial": 0}
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            payload, sigs = open_envelope(f.read())
+        if not verify_bytes(root_pub, payload, sigs.get(key_id(root_pub), b"")):
+            sys.exit("revocations.json is not signed by this root")
+        body = json.loads(payload)
+    if args.cert:
+        c = cert_body(read_json(args.cert))
+        kid, serial = c["keyId"], c["serial"]
+    else:
+        kid, serial = args.key_id, None
+    if kid and kid not in {r["keyId"] for r in body["revoked"]}:
+        body["revoked"].append({"keyId": kid, "serial": serial, "reason": args.reason, "date": iso(now())})
+    if args.minimum_serial:
+        body["minimumSerial"] = max(body.get("minimumSerial", 0), args.minimum_serial)
+    body["serial"] += 1
+    body["issued"] = iso(now())
+    write_bytes(path, envelope(args.root, key_id(root_pub), compact(body)))
+    print("revocations serial {}: {} revoked, minimum certificate serial {}".format(
+        body["serial"], len(body["revoked"]), body.get("minimumSerial", 0)))
+
+
+def keyid_cmd(args):
+    with open(args.pub, "rb") as f:
+        print(key_id(f.read()))
+
+
+# Building
+
+
+def source_epoch(path):
+    try:
+        out = subprocess.run(["git", "-c", "safe.directory=*", "-C", path, "log", "-1", "--format=%ct"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return int(out)
+    except (subprocess.CalledProcessError, ValueError):
+        return 0
+
+
+def git_commit(path):
+    try:
+        return subprocess.run(["git", "-c", "safe.directory=*", "-C", path, "rev-parse", "HEAD"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except subprocess.CalledProcessError:
+        return ""
+
+
+def checkout_external(recipe, dest):
+    """Clones source.json's repository at exactly its pinned commit."""
+    src = read_json(os.path.join(recipe, "source.json"))
+    commit = src["commit"]
+    if len(commit) != 40:
+        sys.exit("{}: source.json must pin a full 40-character commit".format(recipe))
+    run(["git", "init", "-q", dest])
+    run(["git", "-C", dest, "fetch", "-q", "--depth", "1", src["git"], commit])
+    run(["git", "-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"])
+    if git_commit(dest) != commit:
+        sys.exit("{}: fetched {} instead of {}".format(recipe, git_commit(dest), commit))
+    return os.path.join(dest, src.get("path", ".")), {"repository": src["git"], "path": src.get("path", "."),
+                                                      "commit": commit}
+
+
+def build_app(appdir, workdir, arch, epoch, manifest, run_tests):
+    """Builds and packs one app; returns the bundle path."""
+    build = os.path.join(workdir, "build")
+    stage = os.path.join(workdir, "stage")
+    files = os.path.join(stage, "files")
+    os.makedirs(files)
+    # Paths of the build directory are kept out of the binary so a second
+    # build elsewhere can match it.
+    flags = "-ffile-prefix-map={}=. -ffile-prefix-map={}=src".format(build, appdir)
+    env = dict(os.environ, SOURCE_DATE_EPOCH=str(epoch))
+    run(["cmake", "-S", appdir, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_FLAGS=" + flags,
+         "-DCMAKE_INSTALL_PREFIX=/", "-DBUILD_TESTING=" + ("ON" if run_tests else "OFF")],
+        env=env, stdout=subprocess.DEVNULL)
+    run(["cmake", "--build", build, "-j", str(os.cpu_count() or 2)], env=env, stdout=subprocess.DEVNULL)
+    tests = None
+    # Cross-compiled (CMAKE_TOOLCHAIN_FILE, ci/store/build-arm64.sh) the
+    # tests are for another processor and cannot run here.
+    cross = bool(os.environ.get("CMAKE_TOOLCHAIN_FILE"))
+    if run_tests and not cross and os.path.exists(os.path.join(build, "CTestTestfile.cmake")):
+        r = subprocess.run(["ctest", "--test-dir", build, "--output-on-failure", "--no-tests=ignore"],
+                           env=dict(env, QT_QPA_PLATFORM="offscreen"), capture_output=True, text=True)
+        sys.stdout.write(r.stdout[-2000:])
+        if r.returncode != 0:
+            sys.exit("tests failed for " + appdir)
+        tests = "passed"
+    run(["cmake", "--install", build, "--prefix", files, "--strip"], env=env, stdout=subprocess.DEVNULL)
+
+    size = 0
+    for root, _, names in os.walk(files):
+        for n in names:
+            size += os.path.getsize(os.path.join(root, n))
+    m = dict(manifest, arch=arch, installedSize=size)
+    with open(os.path.join(stage, "manifest.json"), "w") as f:
+        json.dump(m, f, indent=2, sort_keys=True)
+        f.write("\n")
+    bundle = os.path.join(workdir, "{}-{}.wapp".format(m["id"], m["versionCode"]))
+    tar = subprocess.Popen(["tar", "--sort=name", "--mtime=@{}".format(epoch), "--owner=0", "--group=0",
+                            "--numeric-owner", "--format=gnu", "--mode=go-w", "-C", stage, "-cf", "-",
+                            "manifest.json", "files"], stdout=subprocess.PIPE)
+    with open(bundle, "wb") as out:
+        subprocess.run(["gzip", "-9", "-n"], stdin=tar.stdout, stdout=out, check=True)
+    if tar.wait() != 0:
+        sys.exit("tar failed for " + appdir)
+    return bundle, m, tests
+
+
+# What a copyleft app must offer with every bundle: the exact source it was
+# built from, everything it links that is not part of the phone's platform,
+# and the scripts that build it.
+SOURCE_SKIP = {".git", "target", "build", "__pycache__", "node_modules", ".cache"}
+ARCHIVE_SUFFIXES = (".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2", ".tar.zst", ".zip")
+
+
+def copy_tree(src, dest):
+    for root, dirs, names in os.walk(src):
+        dirs[:] = sorted(d for d in dirs if d not in SOURCE_SKIP and not d.startswith("build-"))
+        rel = os.path.relpath(root, src)
+        os.makedirs(os.path.join(dest, rel), exist_ok=True)
+        for n in sorted(names):
+            path = os.path.join(root, n)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            shutil.copy2(path, os.path.join(dest, rel, n))
+
+
+def source_archive(srcdir, recipe, workdir, out_path, epoch, manifest, source):
+    """Writes the bundle's corresponding source; returns whether it is complete."""
+    stage = os.path.join(workdir, "source")
+    top = "{}-{}".format(manifest["id"], manifest["version"])
+    root = os.path.join(stage, top)
+    copy_tree(srcdir, os.path.join(root, "app"))
+    if os.path.abspath(recipe) != os.path.abspath(srcdir):
+        copy_tree(recipe, os.path.join(root, "recipe"))
+    os.makedirs(os.path.join(root, "build-tools"))
+    shutil.copyfile(os.path.abspath(__file__), os.path.join(root, "build-tools", "wild-app-repo"))
+    deps = []
+    complete = True
+    # Rust crates, at exactly the versions Cargo.lock pins.
+    for dirpath, dirs, names in os.walk(srcdir):
+        dirs[:] = [d for d in dirs if d not in SOURCE_SKIP and d != "vendor"]
+        if "Cargo.lock" in names and "Cargo.toml" in names:
+            rel = os.path.relpath(dirpath, srcdir)
+            dest = os.path.join(root, "dependencies", "cargo", rel.replace(os.sep, "_") if rel != "." else "root")
+            if shutil.which("cargo"):
+                r = subprocess.run(["cargo", "vendor", "--locked", "--versioned-dirs", "--manifest-path",
+                                    os.path.join(dirpath, "Cargo.toml"), dest],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                if r.returncode != 0:
+                    sys.stderr.write(r.stderr[-1500:])
+                    complete = False
+                deps.append({"kind": "cargo", "lock": os.path.join(rel, "Cargo.lock"),
+                             "vendored": r.returncode == 0})
+            else:
+                print("warning: {} has a Cargo.lock but there is no cargo here; its crates are not in the "
+                      "source archive".format(os.path.join(rel, "Cargo.toml")))
+                deps.append({"kind": "cargo", "lock": os.path.join(rel, "Cargo.lock"), "vendored": False})
+                complete = False
+    # Anything CMake's ExternalProject or FetchContent downloaded while
+    # building (TDLib's release tarball, for example).
+    build = os.path.join(workdir, "build")
+    for dirpath, _, names in os.walk(build):
+        for n in sorted(names):
+            if n.endswith(ARCHIVE_SUFFIXES) and ("-prefix" + os.sep + "src") in dirpath:
+                path = os.path.join(dirpath, n)
+                os.makedirs(os.path.join(root, "dependencies", "downloads"), exist_ok=True)
+                shutil.copyfile(path, os.path.join(root, "dependencies", "downloads", n))
+                deps.append({"kind": "download", "file": n, "sha256": sha256_file(path)})
+    about = {"id": manifest["id"], "version": manifest["version"], "versionCode": manifest["versionCode"],
+             "license": manifest.get("license", ""), "source": source, "dependencies": deps,
+             "complete": complete,
+             "buildDirectory": os.path.join(tempfile.gettempdir(), "wild-app-build", manifest["id"]),
+             "build": "python3 build-tools/wild-app-repo build --out OUT app (or recipe/, which names the "
+                      "pinned upstream commit); the build container is app/build-env if there is one"}
+    write_bytes(os.path.join(root, "SOURCE.json"), json.dumps(about, indent=2, sort_keys=True).encode())
+    tar = subprocess.Popen(["tar", "--sort=name", "--mtime=@{}".format(epoch), "--owner=0", "--group=0",
+                            "--numeric-owner", "--format=gnu", "--mode=go-w", "-C", stage, "-cf", "-", top],
+                           stdout=subprocess.PIPE)
+    with open(out_path, "wb") as out:
+        subprocess.run(["gzip", "-9", "-n"], stdin=tar.stdout, stdout=out, check=True)
+    if tar.wait() != 0:
+        sys.exit("tar failed for the source of " + manifest["id"])
+    return complete
+
+
+def build(args):
+    out = os.path.abspath(args.out)
+    os.makedirs(out, exist_ok=True)
+    badges = read_json(args.badges) if args.badges and os.path.exists(args.badges) else {}
+    for recipe in args.apps:
+        recipe = os.path.abspath(recipe)
+        started = time.monotonic()
+        manifest = read_json(os.path.join(recipe, "wildapp.json"))
+        with tempfile.TemporaryDirectory() as checkout, tempfile.TemporaryDirectory() as keep:
+            if os.path.exists(os.path.join(recipe, "source.json")):
+                srcdir, source = checkout_external(recipe, checkout)
+            else:
+                srcdir = recipe
+                source = {"repository": "wildos-mobile", "path": os.path.relpath(recipe, REPO_ROOT),
+                          "commit": git_commit(REPO_ROOT)}
+            epoch = source_epoch(srcdir) or source_epoch(REPO_ROOT)
+            app_id = manifest["id"]
+            appout = os.path.join(out, app_id)
+            shutil.rmtree(appout, ignore_errors=True)
+            os.makedirs(appout)
+            # Both builds happen in the same fixed directory, one after the
+            # other. Compilers write the build directory into objects in
+            # places a prefix map does not reach (cargo puts its target
+            # directory into build-script output paths, and a remap of it in
+            # RUSTFLAGS changes every symbol's hash), so a fixed path is what
+            # makes a second build, here or on anyone's machine, come out the
+            # same. Anyone rebuilding uses the same path (SOURCE.json says so).
+            root = os.path.join(tempfile.gettempdir(), "wild-app-build", app_id)
+            shutil.rmtree(root, ignore_errors=True)
+            os.makedirs(root)
+            bundle, m, tests = build_app(srcdir, root, args.arch, epoch, manifest, True)
+            shutil.copyfile(bundle, os.path.join(keep, "first.wapp"))
+            shutil.copyfile(bundle, os.path.join(appout, "bundle.wapp"))
+            source_complete = source_archive(srcdir, recipe, root, os.path.join(appout, "source.tar.gz"), epoch, m,
+                                             source)
+            shutil.rmtree(root)
+            os.makedirs(root)
+            again, _, _ = build_app(srcdir, root, args.arch, epoch, manifest, False)
+            reproducible = sha256_file(os.path.join(keep, "first.wapp")) == sha256_file(again)
+            shutil.rmtree(root, ignore_errors=True)
+        shutil.copyfile(os.path.join(recipe, "icon.svg"), os.path.join(appout, "icon.svg"))
+        shots = []
+        shot_dir = os.path.join(recipe, "screenshots")
+        if os.path.isdir(shot_dir):
+            os.makedirs(os.path.join(appout, "screenshots"))
+            for n in sorted(os.listdir(shot_dir)):
+                shutil.copyfile(os.path.join(shot_dir, n), os.path.join(appout, "screenshots", n))
+                shots.append(n)
+        given = badges.get("apps", {}).get(app_id, {})
+        entry = {k: m[k] for k in ("id", "name", "summary", "description", "developer", "license", "version",
+                                   "versionCode", "platform", "arch", "permissions", "installedSize",
+                                   "categories") if k in m}
+        entry["uses"] = m.get("uses", {})
+        # Earned, not claimed: made here from source, rebuilt to check
+        # reproducibility, tested only if a person said so.
+        entry["badges"] = {
+            "madeForWildOS": source["repository"] == "wildos-mobile",
+            "phoneReady": True,
+            "source": source,
+            "reproducible": reproducible,
+            "tested": given.get("tested", ""),
+        }
+        record = {"entry": entry, "screenshots": shots, "tests": tests or "none", "sourceComplete": source_complete,
+                  "buildSeconds": round(time.monotonic() - started, 1)}
+        write_bytes(os.path.join(appout, "build.json"), json.dumps(record, indent=2, sort_keys=True).encode())
+        print("{} {} ({} bytes, reproducible: {}, tests: {}, {:.0f} s)".format(
+            app_id, m["version"], os.path.getsize(os.path.join(appout, "bundle.wapp")), reproducible,
+            record["tests"], record["buildSeconds"]))
+    if badges:
+        write_bytes(os.path.join(out, "front.json"), compact({"featured": badges.get("featured", []),
+                                                              "picks": badges.get("picks", [])}))
+
+
+# Publishing
+
+
+class Signer:
+    def __init__(self, key, cert_path, channel):
+        self.key = key
+        self.cert = read_json(cert_path)
+        self.body = cert_body(self.cert)
+        pub = public_pem(key)
+        if key_id(pub) != self.body["keyId"]:
+            sys.exit("{} does not certify {}".format(cert_path, key))
+        if channel not in self.body["channels"]:
+            sys.exit("the signing certificate does not cover the {} channel".format(channel))
+        if self.body["notAfter"] < iso(now()):
+            sys.exit("the signing certificate expired on " + self.body["notAfter"])
+        self.key_id = self.body["keyId"]
+
+
+def channel_path(site, channel):
+    return os.path.join(site, "channels", channel, "index.json")
+
+
+def load_channel(site, channel):
+    """(index body, {app id: entry}) of a channel as it is now, or (None, {})."""
+    path = channel_path(site, channel)
+    if not os.path.exists(path):
+        return None, {}
+    with open(path, "rb") as f:
+        payload, _ = open_envelope(f.read())
+    body = json.loads(payload)
+    apps = {}
+    for shard in body["shards"]:
+        with open(os.path.join(site, shard_path(shard["sha256"])), "rb") as f:
+            data = f.read()
+        if sha256_bytes(data) != shard["sha256"]:
+            sys.exit("shard {} does not match the index".format(shard["name"]))
+        for e in json.loads(gzip.decompress(data))["apps"]:
+            apps[e["id"]] = e
+    return body, apps
+
+
+def shard_bits(count):
+    """Shards about sqrt(3.5 N) wide: balances the index (130 bytes a
+    shard) against the shard a one-app change makes a phone download
+    (about 450 bytes an app, compressed)."""
+    bits = 0
+    while count >= 16 and (1 << bits) ** 2 < 3.5 * count and bits < 12:
+        bits += 1
+    return bits
+
+
+def shard_name(app_id, bits):
+    if bits == 0:
+        return "all"
+    value = int.from_bytes(hashlib.sha256(app_id.encode()).digest()[:2], "big") >> (16 - bits)
+    return format(value, "0{}x".format((bits + 3) // 4))
+
+
+def shard_path(digest):
+    """Shards are named by their hash, so the index need not say where."""
+    return "shards/{}.json.gz".format(digest)
+
+
+def write_shards(site, apps):
+    bits = shard_bits(len(apps))
+    groups = {}
+    for app_id in sorted(apps):
+        groups.setdefault(shard_name(app_id, bits), []).append(apps[app_id])
+    shards = []
+    for name in sorted(groups):
+        data = gzip.compress(compact({"format": INDEX_FORMAT, "shard": name, "apps": groups[name]}), 9, mtime=0)
+        digest = sha256_bytes(data)
+        rel = shard_path(digest)
+        if not os.path.exists(os.path.join(site, rel)):
+            write_bytes(os.path.join(site, rel), data)
+        shards.append({"name": name, "sha256": digest, "size": len(data), "apps": len(groups[name])})
+    return shards, bits
+
+
+def attest(signer, entry, site):
+    """The bundle's signature: a small signed statement of its hash, with
+    the signer's certificate, so a bundle on its own checks against the
+    root. Rotating keys re-signs it without needing the bundle itself."""
+    body = {"format": 1, "type": BUNDLE_TYPE, "id": entry["id"], "versionCode": entry["versionCode"],
+            "sha256": entry["sha256"], "size": entry["downloadSize"], "signer": signer.cert}
+    rel = "{}.{}.sig".format(entry["bundle"], signer.key_id[:16])
+    path = os.path.join(site, rel)
+    if not os.path.exists(path):
+        write_bytes(path, envelope(signer.key, signer.key_id, compact(body)))
+    return rel
+
+
+def revocations_serial(site):
+    path = os.path.join(site, "keys", "revocations.json")
+    if not os.path.exists(path):
+        return 0
+    with open(path, "rb") as f:
+        return json.loads(open_envelope(f.read())[0])["serial"]
+
+
+def write_index(site, channel, signer, apps, front, title, days, previous):
+    for e in apps.values():
+        if not e.get("signature", "").endswith(".{}.sig".format(signer.key_id[:16])):
+            e["signature"] = attest(signer, e, site)
+    shards, bits = write_shards(site, apps)
+    started = now()
+    body = {
+        "format": INDEX_FORMAT,
+        "type": INDEX_TYPE,
+        "repository": signer.body["repository"],
+        "title": title,
+        "channel": channel,
+        "sequence": (previous["sequence"] if previous else 0) + 1,
+        "generated": iso(started),
+        "expires": iso(started + datetime.timedelta(days=days)),
+        "platform": [1],
+        "featured": front.get("featured", []),
+        "picks": front.get("picks", []),
+        "signer": signer.cert,
+        "revocationsSerial": revocations_serial(site),
+        "appCount": len(apps),
+        "shardBits": bits,
+        "shards": shards,
+    }
+    data = envelope(signer.key, signer.key_id, compact(body))
+    hist = os.path.join(site, "channels", channel, "history", "{}.json".format(body["sequence"]))
+    write_bytes(hist, data)
+    # The channel's index is one object, replaced in one write: a phone
+    # reading at the same moment gets the old catalogue or the new one.
+    write_bytes(channel_path(site, channel), data)
+    print("{} channel: sequence {}, {} apps in {} shards, index {} bytes, signed by {} (serial {})".format(
+        channel, body["sequence"], len(apps), len(shards), len(data), signer.key_id[:16], signer.body["serial"]))
+    if os.path.exists(description_path(site)):
+        write_description(site, {})
+    return body
+
+
+# The site's description (docs/custom-repos.md): what a phone reads first
+# when someone adds the site as a source. It is not signed; the phone shows
+# the root key's fingerprint, the person checks it against the publisher's,
+# and the channel index must verify against that root before anything is
+# saved.
+
+DESCRIPTION = "wild-repo.json"
+DESCRIPTION_TYPE = "org.wildos.apps.repository"
+
+
+def description_path(site):
+    return os.path.join(site, DESCRIPTION)
+
+
+def fingerprint(kid):
+    """The key id in groups of four, as the phone shows it."""
+    return " ".join(kid[i:i + 4] for i in range(0, len(kid), 4))
+
+
+def site_channels(site):
+    return [c for c in CHANNELS if os.path.exists(channel_path(site, c))]
+
+
+def write_description(site, given):
+    """Writes SITE/wild-repo.json from what is there already, the fields
+    given and the channels the site has now. Every channel must be signed
+    under one of the roots it names, so a wrong key is caught here and not
+    on someone's phone."""
+    path = description_path(site)
+    desc = read_json(path) if os.path.exists(path) else {}
+    indexes = {}
+    for c in site_channels(site):
+        with open(channel_path(site, c), "rb") as f:
+            indexes[c] = json.loads(open_envelope(f.read())[0])
+    first = indexes.get("stable") or next(iter(indexes.values()), None)
+    desc.update({k: v for k, v in given.items() if v is not None})
+    desc["format"] = 1
+    desc["type"] = DESCRIPTION_TYPE
+    if "name" not in desc and first:
+        desc["name"] = first["repository"]
+    if "title" not in desc and first:
+        desc["title"] = first["title"]
+    desc["channels"] = sorted(indexes)
+    for field in ("name", "title", "roots"):
+        if not desc.get(field):
+            sys.exit("{} needs a {}: publish a channel first, or give --{}".format(
+                DESCRIPTION, field, "root" if field == "roots" else field))
+    ids = {key_id(pem.encode()) for pem in desc["roots"]}
+    for c, body in indexes.items():
+        if cert_body(body["signer"])["rootKeyId"] not in ids:
+            sys.exit("the {} channel is not signed under any root in {}".format(c, DESCRIPTION))
+        if body["repository"] != desc["name"]:
+            sys.exit("the {} channel is signed for {}, not {}; certify the signing key with --repository {}".format(
+                c, body["repository"], desc["name"], desc["name"]))
+    write_bytes(path, json.dumps(desc, indent=2, sort_keys=True).encode() + b"\n")
+    for pem in desc["roots"]:
+        print("{}: {}, root key {}".format(DESCRIPTION, desc["title"], fingerprint(key_id(pem.encode()))))
+
+
+def description_fields(args):
+    roots = None
+    if getattr(args, "root", None):
+        roots = []
+        for path in args.root:
+            with open(path, "rb") as f:
+                roots.append(f.read().decode())
+    return {"roots": roots, "description": getattr(args, "description", None),
+            "homepage": getattr(args, "homepage", None), "mirrors": getattr(args, "mirror", None)}
+
+
+def describe(args):
+    fields = description_fields(args)
+    fields.update({"name": args.name, "title": args.title})
+    write_description(os.path.abspath(args.site), fields)
+
+
+def publish(args):
+    site = os.path.abspath(args.site)
+    signer = Signer(args.key, args.cert, args.channel)
+    previous, apps = load_channel(site, args.channel)
+    front = {"featured": previous["featured"], "picks": previous["picks"]} if previous else {}
+    for stage in args.stages:
+        if os.path.exists(os.path.join(stage, "front.json")):
+            front = read_json(os.path.join(stage, "front.json"))
+        for app_id in sorted(os.listdir(stage)):
+            appdir = os.path.join(stage, app_id)
+            if not os.path.exists(os.path.join(appdir, "build.json")):
+                continue
+            record = read_json(os.path.join(appdir, "build.json"))
+            entry = record["entry"]
+            old = apps.get(app_id)
+            if old and old["versionCode"] > entry["versionCode"]:
+                sys.exit("{}: the {} channel has versionCode {}, newer than {}".format(
+                    app_id, args.channel, old["versionCode"], entry["versionCode"]))
+            bundle_rel = "bundles/{}-{}.wapp".format(app_id, entry["versionCode"])
+            target = os.path.join(site, bundle_rel)
+            digest = sha256_file(os.path.join(appdir, "bundle.wapp"))
+            # Bundles are never replaced: the same name always means the
+            # same bytes, so caches and phones can keep them for good.
+            if os.path.exists(target) and sha256_file(target) != digest:
+                sys.exit("{} is already published with other contents; raise versionCode".format(bundle_rel))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(os.path.join(appdir, "bundle.wapp"), target)
+            with open(os.path.join(appdir, "icon.svg"), "rb") as f:
+                icon = f.read()
+            icon_rel = "icons/{}.svg".format(sha256_bytes(icon))
+            write_bytes(os.path.join(site, icon_rel), icon)
+            shots = []
+            for n in record["screenshots"]:
+                with open(os.path.join(appdir, "screenshots", n), "rb") as f:
+                    data = f.read()
+                rel = "screenshots/{}{}".format(sha256_bytes(data), os.path.splitext(n)[1])
+                write_bytes(os.path.join(site, rel), data)
+                shots.append(rel)
+            entry = dict(entry, bundle=bundle_rel, sha256=digest, downloadSize=os.path.getsize(target),
+                         icon=icon_rel, iconSha256=sha256_bytes(icon), screenshots=shots)
+            # The exact source of this bundle, beside it: copyleft apps
+            # (AGPL, GPL) must offer it to everyone who gets the bundle.
+            src_path = os.path.join(appdir, "source.tar.gz")
+            if os.path.exists(src_path):
+                src_rel = "bundles/{}-{}-source.tar.gz".format(app_id, entry["versionCode"])
+                shutil.copyfile(src_path, os.path.join(site, src_rel))
+                entry = dict(entry, sourceArchive=src_rel, sourceSha256=sha256_file(src_path),
+                             sourceSize=os.path.getsize(src_path),
+                             sourceComplete=bool(record.get("sourceComplete", False)))
+            entry.pop("signature", None)
+            apps[app_id] = entry
+            print("staged {} {} (versionCode {})".format(app_id, entry["version"], entry["versionCode"]))
+    write_index(site, args.channel, signer, apps, front, args.title, args.days, previous)
+    fields = description_fields(args)
+    if any(v is not None for v in fields.values()):
+        fields["title"] = args.title
+        write_description(site, fields)
+
+
+def promote(args):
+    site = os.path.abspath(args.site)
+    signer = Signer(args.key, args.cert, args.to)
+    source, apps = load_channel(site, args.src)
+    if source is None:
+        sys.exit("nothing in the {} channel".format(args.src))
+    previous, current = load_channel(site, args.to)
+    for app_id, e in current.items():
+        if app_id in apps and apps[app_id]["versionCode"] < e["versionCode"]:
+            sys.exit("{}: {} has an older version than {}".format(app_id, args.src, args.to))
+    write_index(site, args.to, signer, apps, {"featured": source["featured"], "picks": source["picks"]},
+                source["title"], args.days, previous)
+
+
+def rollback(args):
+    site = os.path.abspath(args.site)
+    signer = Signer(args.key, args.cert, args.channel)
+    previous, _ = load_channel(site, args.channel)
+    with open(os.path.join(site, "channels", args.channel, "history", "{}.json".format(args.to)), "rb") as f:
+        old = json.loads(open_envelope(f.read())[0])
+    apps = {}
+    for shard in old["shards"]:
+        with open(os.path.join(site, shard_path(shard["sha256"])), "rb") as f:
+            for e in json.loads(gzip.decompress(f.read()))["apps"]:
+                apps[e["id"]] = e
+    # A new sequence, since phones never go back to an older one. Phones
+    # that already installed a newer version keep it (versionCode only
+    # rises); new installs get the version this catalogue names.
+    write_index(site, args.channel, signer, apps, {"featured": old["featured"], "picks": old["picks"]},
+                old["title"], args.days, previous)
+
+
+def resign(args):
+    site = os.path.abspath(args.site)
+    signer = Signer(args.key, args.cert, args.channel)
+    previous, apps = load_channel(site, args.channel)
+    if previous is None:
+        sys.exit("nothing in the {} channel".format(args.channel))
+    write_index(site, args.channel, signer, apps, {"featured": previous["featured"], "picks": previous["picks"]},
+                previous["title"], args.days, previous)
+
+
+# Checking, as a phone does
+
+
+def fetcher(base):
+    if base.startswith("http://") or base.startswith("https://"):
+        base = base.rstrip("/") + "/"
+
+        def get(rel):
+            req = urllib.request.Request(base + rel, headers={"User-Agent": "wild-apps"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read()
+        return get
+
+    def get_file(rel):
+        with open(os.path.join(base, rel), "rb") as f:
+            return f.read()
+    return get_file
+
+
+def check_cert(cert, roots, revoked, minimum, channel):
+    body = cert_body(cert)
+    root = roots.get(body.get("rootKeyId"))
+    if body.get("type") != CERT_TYPE or root is None:
+        return None, "the signing certificate is not from a pinned root"
+    if not verify_bytes(root, unb64(cert["certificate"]), unb64(cert["signature"])):
+        return None, "the signing certificate's signature is wrong"
+    if key_id(body["publicKey"].encode()) != body["keyId"]:
+        return None, "the signing certificate names the wrong key id"
+    if body["keyId"] in revoked:
+        return None, "the signing key {} is revoked".format(body["keyId"][:16])
+    if body["serial"] < minimum:
+        return None, "the signing certificate serial {} is below {}".format(body["serial"], minimum)
+    if body["notAfter"] < iso(now()):
+        return None, "the signing certificate expired"
+    if channel not in body["channels"]:
+        return None, "the signing certificate does not cover " + channel
+    return body, None
+
+
+def verify(args):
+    get = fetcher(args.source)
+    roots = {}
+    for path in args.root or []:
+        with open(path, "rb") as f:
+            pem = f.read()
+        roots[key_id(pem)] = pem
+    if not roots:
+        # As a phone adding the site does: the roots its description names,
+        # shown by fingerprint for the person to check.
+        desc = json.loads(get(DESCRIPTION))
+        if desc.get("format") != 1 or desc.get("type") != DESCRIPTION_TYPE:
+            sys.exit("FAIL: {} is not a format 1 description".format(DESCRIPTION))
+        for text in desc["roots"]:
+            pem = text.encode()
+            roots[key_id(pem)] = pem
+            print("{} ({}): root key {}".format(desc["title"], desc["name"], fingerprint(key_id(pem))))
+    revoked, minimum = set(), 0
+    try:
+        payload, sigs = open_envelope(get("keys/revocations.json"))
+        rv = json.loads(payload)
+        if not any(verify_bytes(roots[k], payload, s) for k, s in sigs.items() if k in roots):
+            sys.exit("FAIL: revocations.json is not signed by a pinned root")
+        revoked = {r["keyId"] for r in rv["revoked"]}
+        minimum = rv.get("minimumSerial", 0)
+        print("revocations: serial {}, {} keys revoked".format(rv["serial"], len(revoked)))
+    except (OSError, urllib.error.HTTPError):
+        print("revocations: none published")
+    payload, sigs = open_envelope(get("channels/{}/index.json".format(args.channel)))
+    body = json.loads(payload)
+    cert, error = check_cert(body["signer"], roots, revoked, minimum, args.channel)
+    if error:
+        sys.exit("FAIL: " + error)
+    if not verify_bytes(cert["publicKey"].encode(), payload, sigs.get(cert["keyId"], b"")):
+        sys.exit("FAIL: the index is not signed by its certificate's key")
+    if body["channel"] != args.channel or body["expires"] < iso(now()):
+        sys.exit("FAIL: wrong channel or expired index")
+    count = 0
+    for shard in body["shards"]:
+        data = get(shard_path(shard["sha256"]))
+        if sha256_bytes(data) != shard["sha256"]:
+            sys.exit("FAIL: shard {} does not match".format(shard["name"]))
+        for e in json.loads(gzip.decompress(data))["apps"]:
+            count += 1
+            if args.bundles:
+                bundle = get(e["bundle"])
+                if sha256_bytes(bundle) != e["sha256"]:
+                    sys.exit("FAIL: {} does not match".format(e["bundle"]))
+                spayload, ssigs = open_envelope(get(e["signature"]))
+                st = json.loads(spayload)
+                if not verify_bytes(cert["publicKey"].encode(), spayload, ssigs.get(cert["keyId"], b"")) \
+                        or st["sha256"] != e["sha256"]:
+                    sys.exit("FAIL: {} is not signed by the index's key".format(e["bundle"]))
+    print("OK: {} channel sequence {}, {} apps, signed by {} (serial {})".format(
+        args.channel, body["sequence"], count, cert["keyId"][:16], cert["serial"]))
+
+
+# Measuring
+
+
+def synth(args):
+    site = os.path.abspath(args.out)
+    signer = Signer(args.key, args.cert, "stable")
+    shutil.rmtree(site, ignore_errors=True)
+    os.makedirs(site)
+    words = ("notes timer weather tides podcasts maps chess budget habits recipes scanner radio "
+             "flashcards stars birds trails metronome tuner journal tasks").split()
+    perms = [[], ["network"], ["network", "notifications"], ["audio"], ["files:pictures"], ["network", "location"]]
+
+    def make(i, version):
+        name = "{} {}".format(words[i % len(words)].title(), i)
+        digest = sha256_bytes("{}-{}".format(i, version).encode())
+        app_id = "org.example{}.{}".format(i // 50, words[i % len(words)].title() + str(i))
+        return {
+            "id": app_id, "name": name,
+            "summary": "A {} app for phones, number {}".format(words[i % len(words)], i),
+            "description": ["{} keeps what you need close and stays out of the way. It works offline and "
+                            "keeps everything on the phone.".format(name),
+                            "Version {} fixes the small things people wrote in about.".format(version)],
+            "developer": "Example Developer {}".format(i // 50), "license": "GPL-3.0-or-later",
+            "version": "1.{}".format(version), "versionCode": version, "platform": 1, "arch": "arm64",
+            "permissions": perms[i % len(perms)], "uses": {}, "installedSize": 200000 + i * 37,
+            "bundle": "bundles/{}-{}.wapp".format(app_id, version), "sha256": digest,
+            "downloadSize": 80000 + i * 13, "icon": "icons/{}.svg".format(sha256_bytes(app_id.encode())),
+            "iconSha256": sha256_bytes(app_id.encode()), "screenshots": [
+                "screenshots/{}.png".format(sha256_bytes((app_id + str(n)).encode())) for n in range(3)],
+            "badges": {"madeForWildOS": False, "phoneReady": True,
+                       "source": {"repository": "https://git.example/{}".format(app_id), "path": ".",
+                                  "commit": digest[:40]},
+                       "reproducible": True, "tested": ""},
+            # Stands for a real attestation's path, which is all the index holds.
+            "signature": "bundles/{}-{}.wapp.{}.sig".format(app_id, version, signer.key_id[:16]),
+        }
+
+    apps = {e["id"]: e for e in (make(i, 1) for i in range(args.count))}
+    t0 = time.monotonic()
+    first = write_index(site, "stable", signer, apps, {"featured": [], "picks": []}, "Synthetic", 30, None)
+    took = time.monotonic() - t0
+    index_size = os.path.getsize(channel_path(site, "stable"))
+    shard_total = sum(s["size"] for s in first["shards"])
+    raw_total = sum(len(gzip.decompress(open(os.path.join(site, shard_path(s["sha256"])), "rb").read())) for s in first["shards"])
+    changed = make(args.count // 2, 2)
+    apps[changed["id"]] = changed
+    second = write_index(site, "stable", signer, apps, {"featured": [], "picks": []}, "Synthetic", 30, first)
+    old = {s["sha256"] for s in first["shards"]}
+    fresh = [s for s in second["shards"] if s["sha256"] not in old]
+    result = {
+        "apps": args.count,
+        "shards": len(first["shards"]),
+        "indexBytes": index_size,
+        # What a CDN that compresses text sends.
+        "indexBytesGzip": len(gzip.compress(open(channel_path(site, "stable"), "rb").read(), 6)),
+        "shardBytesCompressed": shard_total,
+        "catalogueBytesUncompressed": raw_total,
+        "firstRefreshBytes": index_size + shard_total,
+        "oneAppChangeBytes": os.path.getsize(channel_path(site, "stable")) + sum(s["size"] for s in fresh),
+        "changedShards": len(fresh),
+        "writeSeconds": round(took, 2),
+    }
+    print(json.dumps(result, indent=2))
+    if args.report:
+        write_bytes(args.report, json.dumps(result, indent=2).encode() + b"\n")
+
+
+# Development key package
+
+
+def devkey_deb(args):
+    version = "0.2.0"
+    with tempfile.TemporaryDirectory() as root:
+        share = os.path.join(root, "usr/share/wild-apps")
+        os.makedirs(os.path.join(share, "keys"))
+        os.makedirs(os.path.join(share, "repos.d"))
+        shutil.copyfile(args.root, os.path.join(share, "keys/wildos-dev-root.pub"))
+        with open(os.path.join(share, "repos.d/wildos-dev.conf"), "w") as f:
+            f.write("[Repo]\nTitle=Wild OS (development)\nUrl={}\nChannel={}\nRoot=../keys/wildos-dev-root.pub\n"
+                    "Official=true\n".format(args.url, args.channel))
+        os.makedirs(os.path.join(root, "DEBIAN"))
+        with open(os.path.join(root, "DEBIAN/control"), "w") as f:
+            f.write("Package: wild-apps-devkey\nVersion: {}\nArchitecture: all\n"
+                    "Maintainer: Wild OS <dev@wildos.invalid>\nDepends: wild-apps (>= 0.2.0)\nSection: admin\n"
+                    "Priority: optional\nDescription: Wild OS development app repository root key\n"
+                    " Trusts the app repository built by tools/wild-app-repo with a root key made\n"
+                    " on the build machine. For development images only, never a release.\n".format(version))
+        for dirpath, dirnames, filenames in os.walk(root):
+            for d in dirnames:
+                os.chmod(os.path.join(dirpath, d), 0o755)
+            for n in filenames:
+                os.chmod(os.path.join(dirpath, n), 0o644)
+        os.makedirs(args.out, exist_ok=True)
+        target = os.path.join(args.out, "wild-apps-devkey_{}_all.deb".format(version))
+        run(["dpkg-deb", "--root-owner-group", "--build", root, target], stdout=subprocess.DEVNULL)
+        print("wrote", target)
+
+
+def devlocation_deb(args):
+    """A fixed position for emulators, which have no GNSS: GeoClue's static
+    source reads /etc/geolocation. For emulator images only; on a phone it
+    would hide the real position from every app."""
+    version = "0.1.0"
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "etc/geoclue/conf.d"))
+        with open(os.path.join(root, "etc/geolocation"), "w") as f:
+            f.write("{}\t# latitude\n{}\t# longitude\n{}\t# altitude (m)\n{}\t# accuracy (m)\n".format(
+                args.latitude, args.longitude, 11, 10))
+        with open(os.path.join(root, "etc/geoclue/conf.d/95-wildos-dev-location.conf"), "w") as f:
+            f.write("# Development emulators only (wild-dev-location): the fixed position in\n"
+                    "# /etc/geolocation stands in for GNSS the virtual machine does not have.\n"
+                    "[static-source]\nenable=true\n")
+        os.makedirs(os.path.join(root, "DEBIAN"))
+        with open(os.path.join(root, "DEBIAN/conffiles"), "w") as f:
+            f.write("/etc/geolocation\n/etc/geoclue/conf.d/95-wildos-dev-location.conf\n")
+        with open(os.path.join(root, "DEBIAN/control"), "w") as f:
+            f.write("Package: wild-dev-location\nVersion: {}\nArchitecture: all\n"
+                    "Maintainer: Wild OS <dev@wildos.invalid>\nDepends: geoclue-2.0\nSection: misc\n"
+                    "Priority: optional\nDescription: Fixed development location for emulators\n"
+                    " Gives GeoClue a fixed position, so location works end to end in a virtual\n"
+                    " machine. For emulator images only, never a phone or a release.\n".format(version))
+        with open(os.path.join(root, "DEBIAN/postinst"), "w") as f:
+            f.write("#!/bin/sh\nset -e\nsystemctl try-restart geoclue.service >/dev/null 2>&1 || true\n")
+        for dirpath, dirnames, filenames in os.walk(root):
+            for d in dirnames:
+                os.chmod(os.path.join(dirpath, d), 0o755)
+            for n in filenames:
+                os.chmod(os.path.join(dirpath, n), 0o644)
+        os.chmod(os.path.join(root, "DEBIAN/postinst"), 0o755)
+        os.makedirs(args.out, exist_ok=True)
+        target = os.path.join(args.out, "wild-dev-location_{}_all.deb".format(version))
+        run(["dpkg-deb", "--root-owner-group", "--build", root, target], stdout=subprocess.DEVNULL)
+        print("wrote", target)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def signing(sp):
+        sp.add_argument("--site", required=True)
+        sp.add_argument("--key", required=True)
+        sp.add_argument("--cert", required=True)
+        sp.add_argument("--days", type=int, default=30, help="days until phones refuse the index as stale")
+
+    k = sub.add_parser("keygen")
+    k.add_argument("keydir")
+    k.add_argument("--repository", default="wildos-dev")
+    sub.add_parser("root-keygen").add_argument("out")
+    sub.add_parser("signing-keygen").add_argument("out")
+    c = sub.add_parser("certify")
+    c.add_argument("--root", required=True)
+    c.add_argument("--pub", required=True)
+    c.add_argument("--serial", type=int, required=True)
+    c.add_argument("--days", type=int, default=365)
+    c.add_argument("--repository", default="wildos")
+    c.add_argument("--channels", default=",".join(CHANNELS))
+    c.add_argument("--out", required=True)
+    r = sub.add_parser("revoke")
+    r.add_argument("--root", required=True)
+    r.add_argument("--site", required=True)
+    r.add_argument("--cert")
+    r.add_argument("--key-id")
+    r.add_argument("--minimum-serial", type=int, default=0)
+    r.add_argument("--reason", default="compromised")
+    sub.add_parser("keyid").add_argument("pub")
+    b = sub.add_parser("build")
+    b.add_argument("--out", required=True)
+    b.add_argument("--badges")
+    b.add_argument("--arch", default=subprocess.run(["dpkg", "--print-architecture"], capture_output=True,
+                                                    text=True).stdout.strip() or "amd64")
+    b.add_argument("apps", nargs="+")
+    pu = sub.add_parser("publish")
+    signing(pu)
+    pu.add_argument("--channel", default="staging", choices=CHANNELS)
+    pu.add_argument("--title", default="Wild OS")
+    pu.add_argument("--root", action="append", help="root public key(s) to name in wild-repo.json")
+    pu.add_argument("--description")
+    pu.add_argument("--homepage")
+    pu.add_argument("--mirror", action="append")
+    pu.add_argument("stages", nargs="*")
+    de = sub.add_parser("describe")
+    de.add_argument("--site", required=True)
+    de.add_argument("--root", action="append")
+    de.add_argument("--name")
+    de.add_argument("--title")
+    de.add_argument("--description")
+    de.add_argument("--homepage")
+    de.add_argument("--mirror", action="append")
+    pr = sub.add_parser("promote")
+    signing(pr)
+    pr.add_argument("--from", dest="src", default="staging", choices=CHANNELS)
+    pr.add_argument("--to", default="stable", choices=CHANNELS)
+    rb = sub.add_parser("rollback")
+    signing(rb)
+    rb.add_argument("--channel", default="stable", choices=CHANNELS)
+    rb.add_argument("--to", type=int, required=True)
+    rs = sub.add_parser("resign")
+    signing(rs)
+    rs.add_argument("--channel", default="stable", choices=CHANNELS)
+    v = sub.add_parser("verify")
+    v.add_argument("--root", action="append", help="pinned root(s); without, the ones wild-repo.json names")
+    v.add_argument("--channel", default="stable")
+    v.add_argument("--bundles", action="store_true", help="also download and check every bundle")
+    v.add_argument("source")
+    s = sub.add_parser("synth")
+    s.add_argument("--count", type=int, default=1000)
+    s.add_argument("--out", required=True)
+    s.add_argument("--key", required=True)
+    s.add_argument("--cert", required=True)
+    s.add_argument("--report")
+    d = sub.add_parser("devkey-deb")
+    d.add_argument("--root", required=True)
+    d.add_argument("--url", required=True)
+    d.add_argument("--channel", default="stable")
+    d.add_argument("--out", required=True)
+    dl = sub.add_parser("devlocation-deb")
+    dl.add_argument("--latitude", default="51.50803")
+    dl.add_argument("--longitude", default="-0.12804")
+    dl.add_argument("--out", required=True)
+    args = p.parse_args()
+    if args.cmd == "revoke" and not (args.cert or args.key_id or args.minimum_serial):
+        p.error("revoke needs --cert, --key-id or --minimum-serial")
+    {"keygen": keygen, "root-keygen": root_keygen, "signing-keygen": signing_keygen, "certify": certify,
+     "revoke": revoke, "keyid": keyid_cmd, "build": build, "publish": publish, "describe": describe,
+     "promote": promote,
+     "rollback": rollback, "resign": resign, "verify": verify, "synth": synth,
+     "devkey-deb": devkey_deb, "devlocation-deb": devlocation_deb}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

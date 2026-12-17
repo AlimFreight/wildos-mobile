@@ -1,0 +1,30 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+PKG = debian/wild-settings
+
+%:
+	dh $@ --buildsystem=cmake
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DQT_HOST_PATH=/usr
+
+override_dh_auto_install:
+	dh_auto_install
+	install -D -m 0644 data/org.wildos.Settings.desktop $(PKG)/usr/share/applications/org.wildos.Settings.desktop
+	install -D -m 0644 data/org.wildos.Settings.Welcome.desktop $(PKG)/etc/xdg/autostart/org.wildos.Settings.Welcome.desktop
+	install -D -m 0644 data/org.wildos.Settings.Welcome.desktop $(PKG)/usr/share/applications/org.wildos.Settings.Welcome.desktop
+	install -D -m 0755 helper/wild-settings-helper $(PKG)/usr/libexec/wild-settings/wild-settings-helper
+	install -D -m 0755 helper/wild-modes $(PKG)/usr/libexec/wild-settings/wild-modes
+	install -D -m 0755 helper/wild-mobile $(PKG)/usr/libexec/wild-settings/wild-mobile
+	install -D -m 0755 helper/wild-usb $(PKG)/usr/libexec/wild-settings/wild-usb
+	install -D -m 0755 helper/wild-tether $(PKG)/usr/libexec/wild-settings/wild-tether
+	install -D -m 0755 helper/wild-adaptive-charge $(PKG)/usr/libexec/wild-settings/wild-adaptive-charge
+	install -D -m 0644 helper/org.wildos.settings.policy $(PKG)/usr/share/polkit-1/actions/org.wildos.settings.policy
+
+override_dh_installsystemd:
+	dh_installsystemd --name=wild-adaptive-charge
+
+override_dh_installsystemduser:
+	dh_installsystemduser --name=wild-mobile
+
+override_dh_auto_test:

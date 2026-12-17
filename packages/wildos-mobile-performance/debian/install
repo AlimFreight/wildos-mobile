@@ -1,0 +1,14 @@
+wildos-perfd usr/libexec/wildos/
+bin/wildos-perf-measure usr/bin/
+bin/wildos-wakeup-audit usr/bin/
+bin/wildos-thermal-log usr/bin/
+conf/performance.conf usr/lib/wildos/
+systemd/system/wildos-background.slice usr/lib/systemd/system/
+systemd/system/wildos-fast.slice usr/lib/systemd/system/
+sysctl/60-wildos-performance.conf usr/lib/sysctl.d/
+zram/50-wildos.conf usr/lib/systemd/zram-generator.conf.d/
+journald/wildos-performance.conf usr/lib/systemd/journald.conf.d/
+networkmanager/60-wildos-powersave.conf usr/lib/NetworkManager/conf.d/
+wireplumber/60-wildos-suspend.conf usr/share/wireplumber/wireplumber.conf.d/
+udev/60-wildos-runtime-pm.rules usr/lib/udev/rules.d/
+dpkg/90-wildos-slim etc/dpkg/dpkg.cfg.d/

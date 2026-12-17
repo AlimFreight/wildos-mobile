@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Messages
+Comment=Text messages, kept on this phone
+Exec=wild-messages
+Icon=org.wildos.Messages
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;
+# Laid out for a phone held upright, as the system apps are on Android.
+X-WildOS-Orientation=portrait

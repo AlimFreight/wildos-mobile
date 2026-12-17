@@ -1,0 +1,135 @@
+wild-compositor (0.46.0+wild15) trixie; urgency=medium
+
+  * Pointer location (a cross through every touch, with its coordinates)
+    and Show frame rate, as debug flags on mobi.phosh.Phoc.DebugControl.
+  * Magnification: the level the shell writes in $XDG_RUNTIME_DIR/wildos/
+    zoom, drawn through the colour pass; two fingers move round, touches
+    land on what is drawn under them, and it follows the text cursor.
+  * Clipboard reads by an app other than the one that copied are noted for
+    the shell (Show clipboard access).
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 20:00:00 +0000
+
+wild-compositor (0.46.0+wild14) trixie; urgency=medium
+
+  * A window asked to take a negative size is left as it is, with a
+    warning naming the app, rather than aborting in wlroots and ending
+    the session (turning the screen while Android stopped, 2026-11-27).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 20:10:50 +0000
+
+wild-compositor (0.46.0+wild13) trixie; urgency=medium
+
+  * A frame asked for from a GLib timer is drawn straight away. It waited
+    for the next input or client request, and a screen turn over an app
+    that was not drawing stayed half turned until then (15.7 s once).
+  * Each frame of a screen turn asks for the next, at the panel's 90 Hz.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 10:56:32 +0000
+
+wild-compositor (0.46.0+wild12) trixie; urgency=medium
+
+  * The frame log (WILD_COMPOSITOR_FRAME_LOG) names frames that ended
+    without a commit (no swapchain, no free buffer) and marks the frames
+    of a screen turn.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 10:16:56 +0000
+
+wild-compositor (0.46.0+wild11) trixie; urgency=medium
+
+  * One journal line per screen turn, also one cut short by the next: how
+    it ended, how long the old frame was held and the turn ran, and how
+    many frames it drew.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 09:50:35 +0000
+
+wild-compositor (0.46.0+wild10) trixie; urgency=medium
+
+  * A colour matrix over the whole screen from the shell
+    ($XDG_RUNTIME_DIR/wildos/colour-matrix): Night Light that takes the
+    blue out, Extra dim and colour inversion, drawn through a GLES pass
+    since the panel has no gamma; the turning screen keeps it.
+  * The screen turning can no longer stop half way: a watchdog keeps
+    asking for frames and ends a turn that runs over, and a frame that
+    fails to show is drawn again. Both are logged.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:14:53 +0000
+
+wild-compositor (0.46.0+wild8) trixie; urgency=medium
+
+  * A client's window transactions land in the order it applied them. The
+    shell's release of a window after Back could be overtaken by the last
+    frame of the settle animation, still waiting for the shell's next frame,
+    which left the window moved for good: it took no touches and Back no
+    longer worked (two quick backs in Settings froze it).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:10:00 +0000
+
+wild-compositor (0.46.0+wild7) trixie; urgency=medium
+
+  * The screen turns as on Android instead of switching in one frame
+    (src/wild-rotate.c): the last frame is held until the app in front has
+    laid itself out at the new shape (400 ms at most), then turns through
+    the angle and fades while the new frame turns in from the old angle,
+    320 ms. WILD_ROTATE_MS changes the length, for checking it slowed down.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:00:00 +0000
+
+wild-compositor (0.46.0+wild6) trixie; urgency=medium
+
+  * The session starts on the frame the boot splash ended on, not on black
+    (src/wild-boot.c). With WILD_COMPOSITOR_BOOT_IMAGE_DIR set (wild-session
+    sets it), the commit that enables an output already carries black with
+    handover-WIDTH.png from that directory, and nothing else is drawn until
+    the shell's start-up window ("wild-boot") maps, or 20 s have passed.
+    Plymouth only lets go of the display, so the panel goes from its last
+    frame to this one without a black frame or a glimpse of home.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:00:00 +0000
+
+wild-compositor (0.46.0+wild5) trixie; urgency=medium
+
+  * An edge swipe taken for Back cancels the app's touch even while the
+    app has a menu open: an xdg_popup's touch grab has no wl_cancel, so
+    wlroots dropped the touch without telling the app, the release was
+    kept back too, and the app sat waiting for a finger that had gone
+    until it lost focus (minimised and restored).
+  * The compositor's own drag and swipe gestures are told when the edge
+    swipe takes a touch, rather than keeping it as a finger still down.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:30:00 +0000
+
+wild-compositor (0.46.0+wild4) trixie; urgency=medium
+
+  * A window under the shell's home or lock screen counts as covered: it is
+    shown as not active straight away and suspended as Phoc does (D96).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-compositor (0.46.0+wild3) trixie; urgency=medium
+
+  * Log when the edges are claimed, at message level, for tests/emu.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:50:00 +0000
+
+wild-compositor (0.46.0+wild2) trixie; urgency=medium
+
+  * wild-surface-control-v1 version 2: edge swipes for Back
+    (wild_edge_swipe_v1), send_back with back_sent, and wake_double_tap.
+  * Touch and pointer input reach no client while every output is off;
+    double taps are reported to the shell.
+  * Demos: wild-gesture-test and wild-capture-test.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:45:00 +0000
+
+wild-compositor (0.46.0+wild1) trixie; urgency=medium
+
+  * Fork of Phoc 0.46.0 (Debian phoc 0.46.0-1) as Wild OS's compositor.
+  * Add wild-surface-control-v1: the shell positions, scales, crops, fades,
+    rounds, hides and restacks live app windows in transactions synced with
+    its own commits.
+  * Allow direct scanout of a fullscreen app when no overlay layer surface
+    is mapped, rather than when none exists at all.
+  * WILD_COMPOSITOR_FRAME_LOG writes per-frame draw times for measurement.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "org.wildos.Encore",
+  "name": "Encore",
+  "summary": "YouTube Music without an account or ads",
+  "categories": ["Music and audio"],
+  "description": [
+    "Search songs, albums and artists on YouTube Music, build a queue, read the lyrics, start a radio from any song, and keep songs on the phone to play with no connection. Liked songs, playlists, albums and artists stay on this phone; there is no Google account.",
+    "Keeps playing with the screen off, with the controls on the lock screen and in the pull-down.",
+    "Encore is an independent app built on RustyPipe. It is not made or approved by YouTube or Google, and YouTube's terms do not allow third-party apps like it; YouTube can stop it working at any time."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-only",
+  "version": "1.2",
+  "versionCode": 3,
+  "platform": 1,
+  "exec": "bin/wild-encore",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "audio"],
+  "uses": {
+    "network": "To search and play music from YouTube Music",
+    "audio": "To play music"
+  }
+}

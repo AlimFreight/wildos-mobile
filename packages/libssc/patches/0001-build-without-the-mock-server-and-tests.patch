@@ -1,0 +1,16 @@
+Subject: Build without the mock SSC server and its tests
+
+The mock server and the tests are Python driven through libqrtr, and the
+release archive lacks the git submodules they lean on. The phone needs
+neither, and leaving them out spares a cross build python3-dev for arm64.
+
+--- a/meson.build
++++ b/meson.build
+@@ -101,7 +101,5 @@
+ headers = files()
+ map_source = files('libssc.map')
+ 
+-subdir('mocking')
+ subdir('data')
+ subdir('src')
+-subdir('tests')

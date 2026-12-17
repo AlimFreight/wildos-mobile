@@ -1,0 +1,20 @@
+Source: wildos-mobile-kernel
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-mobile-kernel
+Architecture: all
+Depends: ${misc:Depends}, systemd,
+         e2fsprogs
+Description: Wild OS Mobile kernel policy for every device
+ What the kernel does when something goes wrong, the same on every phone and
+ VM Wild OS runs on:
+  * kernel panics and oopses are saved in RAM by ramoops and archived to
+    /var/lib/systemd/pstore and the journal on the next boot
+  * a panic reboots after 10 s; a warning or an oops never reboots
+  * the initramfs can check the root filesystem (e2fsprogs): without
+    fsck.ext4 the check fails and initramfs-tools waits 5 s before mounting

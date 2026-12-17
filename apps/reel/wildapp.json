@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "org.wildos.Reel",
+  "name": "Reel",
+  "summary": "YouTube without an account, ads or tracking",
+  "categories": ["Photo and video"],
+  "description": [
+    "Search YouTube, follow channels and get their new videos in one feed, make playlists and save videos to watch offline. Subscriptions, playlists and history stay on this phone; there is no Google account and nothing to sign in to.",
+    "Keeps playing when you leave the app, shrinks to a small window while you browse, and can skip sponsored segments with SponsorBlock (off until you turn it on).",
+    "Reel is an independent app built on RustyPipe, in the spirit of NewPipe. It is not made or approved by YouTube or Google, and YouTube's terms do not allow third-party apps like it; YouTube can stop it working at any time."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-only",
+  "version": "1.3",
+  "versionCode": 4,
+  "platform": 1,
+  "exec": "bin/wild-reel",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "audio", "files:videos"],
+  "uses": {
+    "network": "To search and play videos from YouTube, and, if you turn it on, to ask SponsorBlock",
+    "audio": "To play the sound of videos",
+    "files:videos": "To save the videos you download in your Videos folder"
+  }
+}

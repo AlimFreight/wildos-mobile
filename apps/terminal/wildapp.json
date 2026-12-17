@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "org.wildos.Terminal",
+  "name": "Terminal",
+  "summary": "A shell on your phone, and SSH to your servers",
+  "categories": ["Productivity"],
+  "description": [
+    "A real terminal: bash with colours, scrollback, full screen programs like less, vi and top, and a keyboard made for it, with Esc, Tab, Ctrl, Alt and the arrows a tap away. Keep several sessions open, connect to your servers over SSH with a key made on the phone, and send saved commands to one session or all of them.",
+    "It runs in its own space. It can use the programs that come with the phone and the folders listed below, and nothing else: it cannot see other apps' data and it cannot change the system. To run commands as the administrator with sudo, turn on Administrator access in Settings, Developer options: new sessions then open a shell on the phone itself, where sudo asks for your PIN."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.4",
+  "versionCode": 5,
+  "platform": 2,
+  "exec": "bin/wild-terminal",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "files:documents", "files:downloads", "files:music", "files:pictures", "files:videos"],
+  "uses": {
+    "network": "To connect to other computers with ssh, and for programs you run that use the internet, such as curl and git",
+    "files:documents": "So the commands you run can read and change your documents",
+    "files:downloads": "So the commands you run can work on your downloads, and to import an SSH key you downloaded",
+    "files:music": "So the commands you run can read and change your music",
+    "files:pictures": "So the commands you run can read and change your pictures",
+    "files:videos": "So the commands you run can read and change your videos"
+  }
+}

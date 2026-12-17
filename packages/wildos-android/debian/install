@@ -1,0 +1,10 @@
+firewall/input/android.nft usr/lib/wildos/firewall.d/input/
+firewall/forward/android.nft usr/lib/wildos/firewall.d/forward/
+lib/props usr/libexec/wildos-android/
+lib/gpu-patch usr/libexec/wildos-android/
+lib/launch usr/libexec/wildos-android/
+lib/wildos.conf usr/lib/systemd/system/waydroid-container.service.d/
+user/wildos-android.service usr/lib/systemd/user/
+lib/setup usr/libexec/wildos-android/
+lib/get-app usr/libexec/wildos-android/
+polkit/org.wildos.android.policy usr/share/polkit-1/actions/

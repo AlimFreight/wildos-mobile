@@ -1,0 +1,33 @@
+Source: wildos-mobile-update
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-mobile-update
+Architecture: all
+Depends: ${misc:Depends},
+         cryptsetup-bin,
+         cryptsetup-initramfs,
+         e2fsprogs,
+         fdisk,
+         initramfs-tools,
+         openssl,
+         pkexec,
+         python3,
+         rauc,
+         rauc-service
+Description: Wild OS Mobile system updates
+ The phone's system is one read-only image, checked block by block with
+ dm-verity, in two slots. Updates are signed bundles written to the slot
+ that is not running while the phone is in use; the next start runs the new
+ system, and if it does not come up healthy the bootloader returns to the
+ one before. Includes:
+  * the initramfs steps that open the data partition (and set it up on
+    first start) and mount the system image, /etc and the state under it
+  * wild-update, which checks the signed update index, downloads and
+    installs in the background and keeps the state Settings shows
+  * the slot tool and RAUC's bootloader backend for Android A/B slots
+  * the start-up health check that marks a new system good

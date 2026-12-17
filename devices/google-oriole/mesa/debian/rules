@@ -1,0 +1,87 @@
+#!/usr/bin/make -f
+# Debian's Mesa 25.0.7 for the Pixel 6 only (build.sh puts it in the
+# Pixel's own package folder). Debian's rules cut to the drivers this phone
+# can use: panfrost for its Mali-G78, llvmpipe and softpipe as the fallback,
+# panvk and lavapipe for Vulkan. No VA-API, VDPAU, OpenCL, Nine, Teflon,
+# OSMesa or drm-shim, which nothing on the phone loads.
+
+include /usr/share/dpkg/architecture.mk
+
+LLVM_VERSION = 19
+export DEB_BUILD_MAINT_OPTIONS = optimize=-lto
+export DEB_CFLAGS_MAINT_APPEND = -Wall
+export DEB_CXXFLAGS_MAINT_APPEND = -Wall
+
+# A cross build needs the phone's llvm-config, which only runs under
+# qemu-user; meson takes it from a second cross file.
+ifneq ($(DEB_BUILD_ARCH),$(DEB_HOST_ARCH))
+CROSS_ARGS = --cross-file=$(CURDIR)/debian/llvm-cross.ini
+endif
+
+confflags = \
+	-Ddri-drivers-path=/usr/lib/$(DEB_HOST_MULTIARCH)/dri \
+	-Dplatforms="['x11','wayland']" \
+	-Dgallium-drivers="['panfrost','softpipe','llvmpipe']" \
+	-Dvulkan-drivers="['panfrost','swrast']" \
+	-Dvulkan-layers="['device-select']" \
+	-Dglvnd=enabled \
+	-Dshared-glapi=enabled \
+	-Db_ndebug=true \
+	-Dbuild-tests=false \
+	-Dglx-direct=true \
+	-Dgbm=enabled \
+	-Dgles1=disabled \
+	-Dgles2=enabled \
+	-Dllvm=enabled \
+	-Dshared-llvm=enabled \
+	-Dgallium-va=disabled \
+	-Dgallium-vdpau=disabled \
+	-Dgallium-xa=disabled \
+	-Dgallium-nine=false \
+	-Dgallium-opencl=disabled \
+	-Dgallium-rusticl=false \
+	-Dgallium-extra-hud=true \
+	-Dlmsensors=disabled \
+	-Dvalgrind=disabled \
+	-Dlibunwind=disabled \
+	-Dosmesa=false \
+	-Dteflon=false
+
+debian/llvm-cross.ini:
+	printf '#!/bin/sh\nexec qemu-$(DEB_HOST_GNU_CPU) /usr/lib/llvm-$(LLVM_VERSION)/bin/llvm-config "$$@"\n' > debian/llvm-config
+	chmod 755 debian/llvm-config
+	printf "[binaries]\nllvm-config = '$(CURDIR)/debian/llvm-config'\n" > $@
+
+override_dh_auto_configure: $(if $(CROSS_ARGS),debian/llvm-cross.ini)
+	dpkg-parsechangelog | awk '/^Version:/ {print $$2}' > VERSION
+	dh_auto_configure -- $(confflags) $(CROSS_ARGS)
+
+override_dh_auto_install:
+	dh_auto_install
+	debian/merge-vulkan-driver-manifests.sh debian/tmp
+	sed -e "s,\$${DEB_HOST_MULTIARCH},$(DEB_HOST_MULTIARCH),g" \
+		debian/libglx-mesa0.links.in > debian/libglx-mesa0.links
+
+override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -f debian/llvm-cross.ini debian/llvm-config debian/libglx-mesa0.links
+	dh_auto_clean
+
+override_dh_install:
+	find debian/tmp/ -name '*.la' -delete
+	rm debian/tmp/usr/lib/*/libEGL_mesa.so
+	rm debian/tmp/usr/lib/*/libGLX_mesa.so
+	install -m755 -d debian/libgl1-mesa-dri/usr/lib/$(DEB_HOST_MULTIARCH)/dri/
+	mv debian/tmp/usr/lib/$(DEB_HOST_MULTIARCH)/dri/*_dri.so \
+	   debian/libgl1-mesa-dri/usr/lib/$(DEB_HOST_MULTIARCH)/dri/
+	dh_install -a
+
+override_dh_missing:
+	dh_missing --list-missing
+
+override_dh_makeshlibs:
+	dh_makeshlibs -a -- -c4
+
+%:
+	dh $@ --builddirectory=build/ --buildsystem=meson

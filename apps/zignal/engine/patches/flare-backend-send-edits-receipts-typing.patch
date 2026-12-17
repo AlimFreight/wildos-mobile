@@ -1,0 +1,126 @@
+diff --git a/flare-manager/src/manager.rs b/flare-manager/src/manager.rs
+index 0f23bb6..4ca3cc8 100644
+--- a/flare-manager/src/manager.rs
++++ b/flare-manager/src/manager.rs
+@@ -18,7 +18,10 @@ use tokio::sync::RwLock;
+ 
+ use crate::{Function, LinkSetup, ManagerHandle, RegisterSetup, SetupDecision, SignalClient};
+ 
++// Reconnects back off from 15 s to 15 min, so a phone without a network, or a server that
++// refuses us, sees a handful of attempts an hour instead of four a minute.
+ const ERROR_TIMEOUT: u64 = 15;
++const ERROR_TIMEOUT_MAX: u64 = 15 * 60;
+ 
+ pub struct Manager<S: Store, C: SignalClient<S>> {
+     store: S,
+@@ -556,6 +559,7 @@ impl<S: Clone + Store + 'static, C: SignalClient<S> + 'static> Manager<S, C> {
+             log::trace!("Stop setup-complete")
+         }));
+ 
++        let mut error_timeout = ERROR_TIMEOUT;
+         'outer: loop {
+             let messages = manager
+                 .write()
+@@ -568,6 +572,7 @@ impl<S: Clone + Store + 'static, C: SignalClient<S> + 'static> Manager<S, C> {
+ 
+             match messages {
+                 Ok(mut messages) => {
++                    error_timeout = ERROR_TIMEOUT;
+                     // Receive until queue empty.
+ 
+                     let mut next_msg = messages.next().fuse();
+@@ -692,7 +697,8 @@ impl<S: Clone + Store + 'static, C: SignalClient<S> + 'static> Manager<S, C> {
+                 }
+                 Err(e) => {
+                     self.client.error(e).await;
+-                    tokio::time::sleep(std::time::Duration::from_secs(ERROR_TIMEOUT)).await;
++                    tokio::time::sleep(std::time::Duration::from_secs(error_timeout)).await;
++                    error_timeout = (error_timeout * 2).min(ERROR_TIMEOUT_MAX);
+                 }
+             }
+         }
+diff --git a/flare-types/src/convert/to_presage.rs b/flare-types/src/convert/to_presage.rs
+index 01f2f1e..3a89401 100644
+--- a/flare-types/src/convert/to_presage.rs
++++ b/flare-types/src/convert/to_presage.rs
+@@ -3,8 +3,9 @@ use presage::proto::{GroupContextV2, data_message::quote::QuotedAttachment};
+ 
+ use crate::{
+     AmendmentMessageContent, Attachment, AttachmentOrPointer, AttachmentPointer, DeletionMessage,
+-    GroupId, GroupSecrets, MainMessageContent, ReactionMessage, ReactionOperation,
+-    ReceivedMessageContent, Result, TextMessage,
++    EditMessage, ErrorKind, GroupId, GroupSecrets, MainMessageContent, MetaMessageContent,
++    ReactionMessage, ReactionOperation, ReceiptKind, ReceiptMessage, ReceivedMessageContent,
++    Result, TextMessage, TypingAction, TypingMessage,
+ };
+ 
+ pub trait MessageConversionAdditionalDataProvider {
+@@ -29,7 +30,16 @@ pub async fn message(
+         ReceivedMessageContent::Amendment(AmendmentMessageContent::Deletion(msg)) => {
+             deletion(msg, group)
+         }
+-        _ => todo!(),
++        ReceivedMessageContent::Amendment(AmendmentMessageContent::EditMessage(msg)) => {
++            edit(msg, group, data_provider).await?
++        }
++        ReceivedMessageContent::Amendment(AmendmentMessageContent::Receipt(msg)) => receipt(msg),
++        ReceivedMessageContent::Meta(MetaMessageContent::Typing(msg)) => typing(msg, group),
++        _ => {
++            return Err(ErrorKind::Protocol
++                .error()
++                .with_message("sending this kind of message is not supported"));
++        }
+     })
+ }
+ 
+@@ -167,3 +177,50 @@ fn deletion(message: &DeletionMessage, group: Option<(GroupId, GroupSecrets)>) -
+         ..Default::default()
+     })
+ }
++
++async fn edit(
++    message: &EditMessage,
++    group: Option<(GroupId, GroupSecrets)>,
++    data_provider: &impl MessageConversionAdditionalDataProvider,
++) -> Result<ContentBody> {
++    let ContentBody::DataMessage(data_message) =
++        text_message(&message.updated, group, data_provider).await?
++    else {
++        unreachable!("text_message always builds a DataMessage")
++    };
++    Ok(ContentBody::EditMessage(
++        libsignal_service::content::EditMessage {
++            target_sent_timestamp: Some(message.edited_message.timestamp.timestamp_millis() as u64),
++            data_message: Some(data_message),
++        },
++    ))
++}
++
++// Receipts go to the author of the messages, never to a group.
++fn receipt(message: &ReceiptMessage) -> ContentBody {
++    use libsignal_service::proto::receipt_message::Type;
++    ContentBody::ReceiptMessage(libsignal_service::proto::ReceiptMessage {
++        r#type: Some(match message.kind {
++            ReceiptKind::Delivery => Type::Delivery,
++            ReceiptKind::Read => Type::Read,
++            ReceiptKind::Viewed => Type::Viewed,
++        } as i32),
++        timestamp: message
++            .message_ids
++            .iter()
++            .map(|id| id.timestamp.timestamp_millis() as u64)
++            .collect(),
++    })
++}
++
++fn typing(message: &TypingMessage, group: Option<(GroupId, GroupSecrets)>) -> ContentBody {
++    use libsignal_service::proto::typing_message::Action;
++    ContentBody::TypingMessage(libsignal_service::proto::TypingMessage {
++        timestamp: Some(message.timestamp.timestamp_millis() as u64),
++        action: Some(match message.action {
++            TypingAction::Started => Action::Started,
++            TypingAction::Stopped => Action::Stopped,
++        } as i32),
++        group_id: group.map(|(id, _)| id.0.to_vec()),
++    })
++}

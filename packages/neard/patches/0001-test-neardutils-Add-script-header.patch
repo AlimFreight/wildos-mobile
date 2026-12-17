@@ -1,0 +1,19 @@
+From: Manuel Traut <manut@mecka.net>
+Date: Tue, 24 Mar 2026 12:25:33 +0100
+Subject: test/neardutils: Add script header
+
+Signed-off-by: Manuel Traut <manut@mecka.net>
+---
+ test/neardutils.py | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/test/neardutils.py b/test/neardutils.py
+index c36c5da..155de34 100644
+--- a/test/neardutils.py
++++ b/test/neardutils.py
+@@ -1,3 +1,5 @@
++#!/usr/bin/env python3
++
+ import dbus
+ 
+ SERVICE_NAME = "org.neard"

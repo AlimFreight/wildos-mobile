@@ -1,0 +1,47 @@
+#!/usr/bin/make -f
+
+SYS = debian/wildos-mobile-performance/usr/lib/systemd/system
+USR = debian/wildos-mobile-performance/usr/lib/systemd/user
+
+# Maintenance jobs that move to the background slice and run only on mains
+# power, and the timers moved to the night.
+BACKGROUND = fstrim logrotate plocate-updatedb
+NIGHT = fstrim logrotate plocate-updatedb
+# System services that must answer quickly, outside the small cores.
+FAST = wildos-fp waydroid-container
+# User services that serve data and never draw: evolution's calendar and
+# contacts servers, gvfs, the permission store.
+USER_BACKGROUND = evolution-source-registry evolution-calendar-factory \
+                  evolution-addressbook-factory gvfs-daemon gvfs-metadata \
+                  xdg-permission-store xdg-document-portal
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	$(MAKE) CC=$(DEB_HOST_GNU_TYPE)-gcc PKG_CONFIG=$(DEB_HOST_GNU_TYPE)-pkg-config
+
+override_dh_auto_install:
+
+execute_after_dh_install:
+	for s in $(BACKGROUND); do \
+		install -D -m 0644 systemd/system/drop/background.conf $(SYS)/$$s.service.d/50-wildos-background.conf; \
+	done
+	for t in $(NIGHT); do \
+		install -D -m 0644 systemd/system/drop/night.conf $(SYS)/$$t.timer.d/50-wildos-night.conf; \
+	done
+	for s in $(FAST); do \
+		install -D -m 0644 systemd/system/drop/fast.conf $(SYS)/$$s.service.d/50-wildos-fast.conf; \
+	done
+	install -D -m 0644 systemd/system/drop/session-scope.conf $(SYS)/session-.scope.d/50-wildos-performance.conf
+	install -D -m 0644 systemd/system/drop/user-slice.conf $(SYS)/user.slice.d/50-wildos-performance.conf
+	install -D -m 0644 systemd/user/drop/session-slice.conf $(USR)/session.slice.d/50-wildos-performance.conf
+	install -D -m 0644 systemd/user/drop/background-slice.conf $(USR)/background.slice.d/50-wildos-performance.conf
+	install -D -m 0644 systemd/user/drop/app-scope.conf $(USR)/app-.scope.d/50-wildos-performance.conf
+	for s in $(USER_BACKGROUND); do \
+		install -D -m 0644 systemd/user/drop/background-service.conf $(USR)/$$s.service.d/50-wildos-background.conf; \
+	done
+
+override_dh_installsystemd:
+	dh_installsystemd --name=wildos-perfd
+	dh_installsystemd --name=wildos-thermal-log

@@ -1,0 +1,4 @@
+# The container's traffic out, and the replies to it; nothing comes in to
+# it that it did not start, as for the phone itself.
+iifname "waydroid0" accept
+oifname "waydroid0" ct state established,related accept

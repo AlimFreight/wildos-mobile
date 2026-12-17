@@ -1,0 +1,92 @@
+#!/bin/sh
+# Idle measurement for docs/performance.md. Runs as root in the guest or on
+# the phone, with the screen locked and nothing touched:
+#
+#   wildos-perf-measure [SECONDS]      default 60
+#
+# Prints boot timing, service and timer counts, memory, CPU busy share and
+# wakeups per second for the whole system and per process. Needs only
+# /proc, awk and systemd, so it runs on an image with nothing extra
+# installed. Wakeups are counted as context switches of every thread, which
+# is what powertop's "events/s" approximates without its kernel tracing.
+set -u
+secs="${1:-60}"
+
+echo "== boot"
+systemd-analyze 2>/dev/null | head -2
+journalctl -b -o short-monotonic --no-pager 2>/dev/null \
+    | grep -m1 -E 'Started greetd.service' || true
+
+echo "== units"
+printf 'services running: %s\n' "$(systemctl list-units --type=service --state=running --no-legend --plain | wc -l)"
+printf 'services enabled: %s\n' "$(systemctl list-unit-files --type=service --state=enabled --no-legend | wc -l)"
+printf 'timers active:    %s\n' "$(systemctl list-timers --no-legend | grep -c .)"
+uid="$(loginctl list-sessions --no-legend | awk '$4=="seat0" {print $2; exit}')"
+if [ -n "$uid" ]; then
+    user="$(id -nu "$uid")"
+    printf 'user services:    %s\n' "$(runuser -u "$user" -- env XDG_RUNTIME_DIR=/run/user/$uid systemctl --user list-units --type=service --state=running --no-legend --plain 2>/dev/null | wc -l)"
+fi
+printf 'processes:        %s\n' "$(ls -d /proc/[0-9]* | wc -l)"
+printf 'packages:         %s\n' "$(dpkg-query -W -f='${db:Status-Abbrev}\n' | grep -c '^ii')"
+printf 'root used (MiB):  %s\n' "$(df -m --output=used / | tail -1 | tr -d ' ')"
+printf 'swap:             %s\n' "$(tail -n +2 /proc/swaps | awk '{printf "%s %dMiB ", $1, $3/1024}')"
+
+echo "== memory (MiB)"
+awk '/^(MemTotal|MemFree|MemAvailable|Cached|Shmem|AnonPages|Slab|SwapTotal|SwapFree):/ {printf "%-14s %6d\n", $1, $2/1024}' /proc/meminfo
+awk '/^(MemTotal|MemAvailable):/ {v[$1]=$2} END {printf "used (total - available): %d MiB\n", (v["MemTotal:"]-v["MemAvailable:"])/1024}' /proc/meminfo
+echo "-- top PSS (MiB)"
+for d in /proc/[0-9]*; do
+    p="$(awk '/^Pss:/ {print $2}' "$d/smaps_rollup" 2>/dev/null)"
+    [ -n "$p" ] && [ "$p" -gt 0 ] && printf '%7.1f %s\n' "$(echo "$p" | awk '{print $1/1024}')" "$(tr '\0' ' ' < "$d/cmdline" | cut -c1-70)"
+done | sort -rn | head -25
+for d in /proc/[0-9]*; do awk '/^Pss:/ {print $2}' "$d/smaps_rollup" 2>/dev/null; done \
+    | awk '{s+=$1} END {printf "PSS total: %d MiB\n", s/1024}'
+
+# One line per process: pid, context switches of all its threads, CPU ticks.
+snap() {
+    for d in /proc/[0-9]*; do
+        pid="${d#/proc/}"
+        cs="$(cat "$d"/task/*/status 2>/dev/null | awk '/ctxt_switches/ {s+=$2} END {print s+0}')"
+        t="$(sed 's/.*) //' "$d/stat" 2>/dev/null | awk '{print $12+$13}')"
+        [ -n "$t" ] && echo "$pid $cs $t"
+    done
+}
+name() {
+    n="$(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | cut -c1-60)"
+    [ -n "$n" ] || n="[$(cat "/proc/$1/comm" 2>/dev/null)]"
+    printf '%s' "$n"
+}
+total_irq() { awk 'NR>1 {for (i=2;i<=NF;i++) if ($i ~ /^[0-9]+$/) s+=$i} END {print s+0}' /proc/interrupts; }
+local_irq() { awk '/^ *LOC:/ {for (i=2;i<=NF;i++) if ($i ~ /^[0-9]+$/) s+=$i} END {print s+0}' /proc/interrupts; }
+
+echo "== idle for ${secs}s"
+s1="$(mktemp)"; s2="$(mktemp)"; rows="$(mktemp)"
+snap > "$s1"
+read -r _ u1 n1 y1 i1 w1 q1 sq1 st1 _ < /proc/stat
+irq1="$(total_irq)"; loc1="$(local_irq)"
+sleep "$secs"
+read -r _ u2 n2 y2 i2 w2 q2 sq2 st2 _ < /proc/stat
+irq2="$(total_irq)"; loc2="$(local_irq)"
+snap > "$s2"
+busy=$(( (u2-u1)+(n2-n1)+(y2-y1)+(q2-q1)+(sq2-sq1)+(st2-st1) ))
+idle=$(( (i2-i1)+(w2-w1) ))
+cores="$(nproc)"
+awk -v b="$busy" -v i="$idle" -v c="$cores" 'BEGIN {printf "cpu busy: %.2f%% of %d cores (%.1f%% of one core)\n", 100*b/(b+i), c, c*100*b/(b+i)}'
+awk -v a="$irq1" -v b="$irq2" -v s="$secs" 'BEGIN {printf "interrupts/s (all): %.1f\n", (b-a)/s}'
+awk -v a="$loc1" -v b="$loc2" -v s="$secs" 'BEGIN {printf "timer interrupts/s (LOC): %.1f\n", (b-a)/s}'
+hz="$(getconf CLK_TCK)"
+awk -v s="$secs" -v hz="$hz" '
+    NR==FNR {a[$1]=$2; c[$1]=$3; next}
+    ($1 in a) {d=$2-a[$1]; u=$3-c[$1]; if (d>0 || u>0) print d/s, 100*u/hz/s, $1; t+=d; tu+=u}
+    END {printf "TOTAL %.1f wakeups/s, %.2f%% of one core\n", t/s, 100*tu/hz/s > "/dev/stderr"}' \
+    "$s1" "$s2" 2>"$s1.tot" > "$rows"
+echo "-- top 20 by wakeups/s    wakeups/s  cpu%    pid"
+sort -rn "$rows" | head -20 | while read -r rate cpu pid; do
+    printf '%9.2f %6.2f %6s %s\n' "$rate" "$cpu" "$pid" "$(name "$pid")"
+done
+echo "-- top 10 by CPU"
+sort -k2 -rn "$rows" | head -10 | while read -r rate cpu pid; do
+    printf '%9.2f %6.2f %6s %s\n' "$rate" "$cpu" "$pid" "$(name "$pid")"
+done
+cat "$s1.tot"
+rm -f "$s1" "$s2" "$s1.tot" "$rows"

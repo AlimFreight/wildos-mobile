@@ -1,0 +1,135 @@
+wild-apps (0.5.9) trixie; urgency=medium
+
+  * Apps may rely on Albert Sans (wildos-mobile-branding), the system font,
+    instead of Inter, which is no longer installed.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 17:00:00 +0000
+
+wild-apps (0.5.8) trixie; urgency=medium
+
+  * Per-app network access and Data Saver from Settings are applied at each
+    start; an app unused for 90 days and every app under Extreme saver does
+    no background work.
+  * Hardened memory: hardened_malloc's light variant in every app.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wild-apps (0.5.7) trixie; urgency=medium
+
+  * The broker gives the Wild OS Terminal a login shell on the phone
+    itself (host-shell), only while Developer options, Administrator
+    access is on and only as installed from an official repository, so
+    sudo works in it (D108), and sudo -i for its Root shell. The shell
+    ends with the app.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 11:40:00 +0000
+
+wild-apps (0.5.6) trixie; urgency=medium
+
+  * Apps see the shell's copy of style.conf as their ~/.config/wildos,
+    read-only, so they follow the look without seeing other settings.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 16:15:26 +0000
+
+wild-apps (0.5.5) trixie; urgency=medium
+
+  * Sources the person adds: wild-apps repo list, inspect, add and remove.
+    A site describes itself in wild-repo.json; its channel index must
+    verify against the root key it names before anything is saved, and add
+    pins exactly the key whose fingerprint the person checked.
+  * A source that would pass for one that comes with the phone, by name or
+    title, or one at a plain http address, is refused.
+  * An app remembers the source it was installed from and updates only
+    from there or from Wild OS, and Wild OS's listing of an app always wins
+    over an added source's, so no source can take over another's app.
+  * Removing a source keeps the apps installed from it, with their data;
+    they get no more updates from it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 13:02:00 +0000
+
+wild-apps (0.5.4) trixie; urgency=medium
+
+  * Apps draw on the GPU: the sandbox shows the GPU and display devices'
+    own sysfs entries, without which Mesa could not name the driver of
+    /dev/dri's nodes and fell back to drawing on the processor.
+  * "Only while using the app" lasts, as on Android: it was deleted when
+    the app closed, so Maps asked for the location at every start.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 22:01:31 +0000
+
+wild-apps (0.5.2) trixie; urgency=medium
+
+  * Theme foundations from the build brief: flat accent fills on the accent
+    picked in Wallpaper and style, no shadows or gradients on controls, text
+    sizes on the Phone scale, the icon line rule.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-apps (0.5.1) trixie; urgency=medium
+
+  * Safe mode: run, launch and the receivers at login refuse while the
+    shell's safe mode token or runtime file is there.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:00:00 +0000
+
+wild-apps (0.5.0) trixie; urgency=medium
+
+  * Location.watch: one GeoClue client for the length of a watch, one
+    answer from the person, updates until stopped.
+  * Media sessions: an app with "audio" may own its MPRIS name.
+  * QtDBus and FFmpeg (libavformat, libavcodec, libavutil) in the level.
+  * The platform voice: Wild.Platform Speech, through the broker to
+    speech-dispatcher and eSpeak NG.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:30:00 +0000
+
+wild-apps (0.4.0) trixie; urgency=medium
+
+  * Background receivers: the "background" permission, a receiver started
+    at login in a capped unit wildos-perfd never freezes, restarted with
+    back-off, listed for Settings, handed over to the window and back.
+  * One runtime directory per instance; D-Bus filters, bubblewrap and
+    recorders die with their instance, and leftovers are swept.
+  * wild-apps launch: apps opened by the Store get their own app scope.
+  * Files at first use: the broker's file picker hands over open files
+    or a folder, kept if the person says so.
+  * Share targets: apps declare MIME types; wild-apps share hands files in.
+  * Level 2 names libssl3 and zlib1g as provided.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:00:00 +0000
+
+wild-apps (0.3.1) trixie; urgency=medium
+
+  * Pass the session's input method into the sandbox, so the keyboard
+    follows field hints in Store apps.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:30:00 +0000
+
+wild-apps (0.3.0) trixie; urgency=medium
+
+  * Platform level 2 (D93): the "vpn" permission
+    (Android's VpnService on NetworkManager) for apps; the person is asked
+    once, and the app may touch only the connections it made.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-apps (0.2.0) trixie; urgency=medium
+
+  * Repositories pin an offline root key that certifies an online signing
+    key; the index carries the certificate. Revocation lists, one-way key
+    rotation, expiring indexes, staging and stable channels, mirrors.
+  * Index format 2: a small signed index naming content-addressed shards,
+    so a phone downloads only the shards that changed.
+  * Bundle signatures are signed statements of the bundle's hash with the
+    signer's certificate, checked against the root even when sideloaded.
+  * No cookies, cache or locale headers on repository requests.
+  * A daily catalogue check at a random time (wild-apps-refresh.timer).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:00:00 +0000
+
+wild-apps (0.1.0) trixie; urgency=medium
+
+  * First version: platform level 1 runtime, signed repositories and
+    bundles, bubblewrap sandbox with a permission broker, Wild.Platform.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

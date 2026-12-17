@@ -1,0 +1,180 @@
+wild-camera (0.1.18) trixie; urgency=medium
+
+  * Camera access counts as on until it is turned off, as on Android: a
+    new phone started with it off, and the app said no camera was found.
+  * With access off the app says Camera is off, with its Turn on button,
+    instead of No camera found; turning it on finds the cameras without
+    a restart.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 21:10:00 +0000
+
+wild-camera (0.1.17) trixie; urgency=medium
+
+  * The Camera board's new look: top chips, a rounded viewfinder with
+    corner brackets and the lens pill in it, the readout under it, the
+    sliding mode strip with ticks (Night, Portrait, Photo, Video, Pro),
+    and the thumbnail, shutter and switch on one row.
+  * Brightness: drag up or down anywhere on the viewfinder; the mark and
+    value move by the brackets. Sideways still changes mode.
+  * Night lets a photo's frames run to 1/4 s and merges 10; Portrait
+    frames at 2x; Pro sets ISO and shutter (libcamera's manual modes) and
+    EV, with white balance and focus shown as the sensors have them.
+  * Messages show on the viewfinder, never over the modes.
+  * The viewfinder and video stay at 30 frames a second in dim light;
+    only a photo's frames run longer. The limit goes with every request,
+    which libcamera's AGC now honours (patch 0013).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:52:32 +0000
+
+wild-camera (0.1.14) trixie; urgency=medium
+
+  * Brightness is a wide slider above the zoom steps, shown after a tap to
+    focus, that keeps its touches; the small sun beside the focus square
+    is gone.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-camera (0.1.13) trixie; urgency=medium
+
+  * No circular controls: buttons, keys and icon buttons are rounded
+    squares with the corner set by their size (Theme.cornerFor). Camera controls, zoom chips and the mode grid; the shutter stays round.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:40:06 +0000
+
+wild-camera (0.1.12) trixie; urgency=medium
+
+  * Photos on libcamera's software ISP are finished the way a phone does:
+    a burst of six frames is aligned and merged (moving things are left
+    out of the merge, so they do not ghost), colour noise is smoothed
+    away, brightness is lightly denoised and sharpened, and the black
+    point and contrast are set. The purple and green speckle and the
+    washed-out shadows are gone, and grain is well down in dim light.
+  * A dim scene is brightened towards a normal exposure, up to three
+    stops, with highlights rolled off; a colour cast left by white
+    balance in very little light is taken out, and stuck or dead sensor
+    pixels are filled in from their neighbours.
+  * WILD_CAMERA_DUMP_BURST=<dir> saves each photo's frames, for tuning.
+  * Settings follow the OnePlus 6T's: General (Custom modes, Smart Content
+    Detection, shutter sound, Quick capture, Grid as its own page),
+    Selfie, Video, Buttons and About with the version.
+  * Custom modes picks the modes on the strip under the viewfinder; the
+    grid keeps them all, and Photo is always there.
+  * Smart Content Detection reads QR codes and barcodes in Photo and offers
+    the link or text in a card.
+  * Quick capture: when a double press of the power key opens the camera,
+    it takes a photo as soon as frames flow (the shell marks the press).
+  * Flash works on the Pixel 6: off, on and auto light the torch LED
+    through the photo's burst, with frames for the exposure to settle;
+    the choice is remembered.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 08:41:30 +0000
+
+wild-camera (0.1.11) trixie; urgency=medium
+
+  * Learned from the OnePlus 6T camera: swipe left or right on the
+    viewfinder for the next or previous mode, swipe up (or the chevron) for
+    every mode and Settings, timer steps of 3, 5 and 10 seconds, and the
+    video size where the timer is in Video.
+  * Video on the Pixel 6: recorded from libcamera's frames at 1080p or
+    720p with sound, with pause, and a photo button while recording.
+    Encoded by FFmpeg's libraries at x264's veryfast preset and 17 Mb/s
+    (Qt's recorder took seven cores and wrote 4:4:4 most players refuse);
+    the thumbnail shows the video's first frame.
+  * The exposure slider works on the Pixel 6 (libcamera ExposureValue), a
+    new tap to focus sets it back, and the sun moves with the value.
+  * Digital zoom on the Pixel 6: 1x and 2x, pinch up to 4x, photos cropped
+    to match, and the zoom shown on its chip.
+  * Camera settings: grid (none, 3 x 3, 4 x 4, golden ratio), shutter
+    sound, mirrored selfies, video size and the volume keys.
+  * A shutter sound.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 17:30:00 +0000
+
+wild-camera (0.1.10) trixie; urgency=medium
+
+  * The software ISP's GPU path again, a third of the CPU's work: its
+    exposure loop works now the sensor is held to 30 fps (libcamera
+    0.7.2-1wildos2), and the viewfinder no longer heats the phone.
+  * The binned viewfinder frame goes to the screen as it is, without a
+    rescale on every frame.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 15:01:00 +0000
+
+wild-camera (0.1.9) trixie; urgency=medium
+
+  * Cooler and less grainy: the viewfinder runs from the sensor's binned
+    mode (a quarter of the pixels for the CPU to turn into a picture); a
+    photo switches to full size for a moment, starting from the exposure
+    the viewfinder found. Exposure may run to 1/15 s in dim light before
+    the gain rises.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 14:55:00 +0000
+
+wild-camera (0.1.8) trixie; urgency=medium
+
+  * The picture is the right way up: libcamera gives the sensor's rotation
+    counterclockwise, and it was applied clockwise.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 14:43:00 +0000
+
+wild-camera (0.1.7) trixie; urgency=medium
+
+  * The camera works on the Pixel 6: where libcamera finds cameras the app
+    opens them itself, through the software ISP's CPU path (the GPU path
+    leaves pictures near black), as Qt Multimedia cannot open raw Bayer
+    sensors. The viewfinder is turned upright for each sensor and mirrored
+    for the front camera, photos are full sensor size, and the main camera
+    (GN1, black frames) is left out until it gives a picture. Video comes
+    later; Video mode says so.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 13:58:00 +0000
+
+wild-camera (0.1.6) trixie; urgency=medium
+
+  * The Wild set app icon.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-camera (0.1.5) trixie; urgency=medium
+
+  * Theme foundations from the build brief: flat accent fills on the accent
+    picked in Wallpaper and style, no shadows or gradients on controls, text
+    sizes on the Phone scale, the icon line rule.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-camera (0.1.4) trixie; urgency=medium
+
+  * Stays portrait when the phone turns, as Android's camera does
+    (X-WildOS-Orientation=portrait).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:00:00 +0000
+
+wild-camera (0.1.3) trixie; urgency=medium
+
+  * The volume keys take a photo while the camera is in front, through
+    org.wildos.Camera VolumeKey (volumeKeyShutter in camera.conf, on by
+    default).
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:00:00 +0000
+
+wild-camera (0.1.2) trixie; urgency=medium
+
+  * --secure: the camera over the lock screen. Only the photos taken in
+    that session can be seen, nothing else opens, and it quits once it
+    leaves the front.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:45:00 +0000
+
+wild-camera (0.1.1) trixie; urgency=medium
+
+  * Board v4: new switch camera icon; v3 radii.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:30:00 +0000
+
+wild-camera (0.1.0) trixie; urgency=medium
+
+  * First version: photo, video and code scanning, timer, flash and zoom,
+    never saving location, with an honest state when there is no camera.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

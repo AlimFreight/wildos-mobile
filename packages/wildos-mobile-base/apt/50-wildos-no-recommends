@@ -1,0 +1,4 @@
+// The image is built without Recommends; upgrades on the phone must not
+// pull them back in (Phosh's alone would add a browser, a terminal and
+// PackageKit).
+APT::Install-Recommends "false";

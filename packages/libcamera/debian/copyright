@@ -1,0 +1,24 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: libcamera
+Source: https://gitlab.freedesktop.org/camera/libcamera
+
+Files: *
+Copyright: libcamera contributors
+License: LGPL-2.1+ and GPL-2+
+ The library is LGPL-2.1-or-later, the applications and some IPA modules
+ GPL-2.0-or-later. src/COPYING.rst and src/LICENSES/ have the details and
+ full texts.
+
+Files: patches/0001* patches/0002* patches/0003* patches/0004* patches/0005* patches/0006*
+Copyright: Robert Mader, Naushir Patuck, Emilio Miranda, Frederic Laing
+License: LGPL-2.1+
+ Carried by postmarketOS pmaports (temp/libcamera).
+
+Files: patches/0007* patches/0008* patches/0009* tuning/imx386.yaml
+Copyright: pixel6-mainline-nura contributors
+License: LGPL-2.1+
+ From pixel6-mainline-nura temp/libcamera. The tuning file is CC0-1.0.
+
+Files: tuning/imx355.yaml
+Copyright: postmarketOS contributors
+License: CC0-1.0

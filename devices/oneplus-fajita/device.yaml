@@ -1,0 +1,92 @@
+{{- $architecture := or .architecture "arm64" -}}
+
+# OnePlus 6T (fajita). Our sdm845 kernel and firmware-wildos-sdm845 come in
+# with our packages from build/<out>/debs/arm64 (tools/kernel.sh -f sdm845
+# build); Mobian's qcom-support-common adds the Qualcomm services (rmtfs,
+# pd-mapper, tqftpserv, qrtr) and droid-juicer, which copies the modem,
+# Wi-Fi and DSP firmware from the phone's own partitions. Not
+# sdm845-support: it only adds a dependency on Mobian's own kernel, which
+# then lands in the image beside ours.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: overlay
+    description: Device settings and initramfs pieces
+    source: overlays
+
+  - action: apt
+    description: Qualcomm services and firmware extraction (Mobian)
+    recommends: false
+    packages:
+      - qcom-support-common
+      - qbootctl
+      - hexagonrpcd
+      # The IMS data service the modem asks for its ims bearer; without it
+      # a voice-centric modem on a VoLTE network gives up on LTE. Nura's
+      # soc-qcom-modem pulls it in too.
+      - 81voltd
+
+  # Development image: root on the USB serial console for bring-up.
+  - action: apt
+    description: Install sudo for the development tooling
+    recommends: false
+    packages:
+      - sudo
+
+  - action: run
+    description: Let the development user become root
+    chroot: true
+    script: ../scripts/setup-dev-root.sh
+
+  - action: run
+    description: File modes of the device overlay
+    chroot: true
+    script: fix-overlay-modes.sh
+
+  - action: run
+    description: The phone bridge's USB login console and journal (development images)
+    chroot: true
+    command: systemctl enable wildos-usb-bridge.service serial-getty@ttyGS0.service
+
+  # Sensors run on the SLPI DSP, which asks hexagonrpcd for its config and
+  # this phone's calibration; fajita-sensor-files copies them off vendor and
+  # persist on first start.
+  - action: run
+    description: The sensor DSP's files, copied from the phone on first start
+    chroot: true
+    command: systemctl enable fajita-sensor-files.service hexagonrpcd.service
+
+  # The modem reads its carrier configs (modem_pr) through tqftpserv; the
+  # tree stays on the modem partition, so it is copied on first start.
+  - action: run
+    description: The modem's configuration tree, copied from the phone on first start
+    chroot: true
+    command: systemctl enable fajita-modem-files.service
+
+  # The PMIC's RTC cannot be set from Linux: the clock comes back across
+  # power-offs from the RTC plus an offset saved after each time sync.
+  - action: run
+    description: The clock across power-offs (RTC offset)
+    chroot: true
+    command: systemctl enable wildos-rtc-offset.service wildos-rtc-offset-sync.path
+
+  # Fingerprint: OnePlus's HAL and qseecomd in wildos-fingerprint's sandbox,
+  # their files taken from the phone's own vendor and modem partitions on
+  # first start. wildos_qsee loads at boot (overlay modules-load.d).
+  - action: run
+    description: Fingerprint (fprintd, our libfprint, the 6T's sandbox)
+    chroot: true
+    script: enable-fingerprint.sh
+
+  # NFC tags: neard (packages/neard) runs the PN553 and wildos-nfc in the
+  # session polls only while the phone is unlocked with the screen on.
+  - action: run
+    description: NFC tags (neard, wildos-nfc)
+    chroot: true
+    script: enable-nfc.sh
+
+  - action: run
+    description: Keep Mobian's boot image hook and USB gadget off
+    chroot: true
+    script: no-boot-image-hook.sh

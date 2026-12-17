@@ -1,0 +1,19 @@
+{
+  "name" : "wildos",
+  "parent-name" : "$device",
+  "profiles" : [
+    {
+      "name" : "quiet",
+      "feedbacks" : [
+        { "event-name" : "wildos-tick",           "type" : "VibraPattern", "magnitudes" : [ 0.35 ], "durations" : [ 8 ] },
+        { "event-name" : "wildos-toggle",         "type" : "VibraPattern", "magnitudes" : [ 0.7 ], "durations" : [ 15 ] },
+        { "event-name" : "wildos-threshold",      "type" : "VibraPattern", "magnitudes" : [ 0.8 ], "durations" : [ 18 ] },
+        { "event-name" : "wildos-threshold-back", "type" : "VibraPattern", "magnitudes" : [ 0.4 ], "durations" : [ 10 ] },
+        { "event-name" : "wildos-lift",           "type" : "VibraPattern", "magnitudes" : [ 0.8 ], "durations" : [ 28 ] },
+        { "event-name" : "wildos-edge",           "type" : "VibraPattern", "magnitudes" : [ 0.45 ], "durations" : [ 12 ] },
+        { "event-name" : "wildos-success",        "type" : "VibraPattern", "magnitudes" : [ 0.5, 0.0, 0.5 ], "durations" : [ 12, 60, 12 ] },
+        { "event-name" : "wildos-error",          "type" : "VibraPattern", "magnitudes" : [ 0.8, 0.0, 0.8, 0.0, 0.8 ], "durations" : [ 20, 50, 20, 50, 20 ] }
+      ]
+    }
+  ]
+}

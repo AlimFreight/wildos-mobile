@@ -1,0 +1,3 @@
+# Compiled policy, rebuilt by every capture and covered by the .cil sources.
+inventory/selinux/policy.bin
+inventory/selinux/vendor/precompiled_sepolicy

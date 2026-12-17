@@ -1,0 +1,53 @@
+#!/bin/sh
+# The phone link's network over the USB cable: an NCM function on the
+# phone's USB gadget, so a Wild OS PC it is plugged into sees a wired
+# network (its firewall opens the link's ports on USB networks) and the
+# daemon can pair over it. Development images already have a gadget with
+# the bridge's consoles: NCM is added beside them. Otherwise the gadget is
+# made with NCM alone.
+#
+# The phone is 10.77.0.1 and the PC gets the only other address, 10.77.0.2,
+# from a dnsmasq bound to this link alone: no route, no DNS, so the PC never
+# sends its own traffic through the phone. NetworkManager leaves the link
+# alone (90-wildos-link-usb.conf).
+set -e
+
+G=/sys/kernel/config/usb_gadget/wild
+F=$G/functions/ncm.link
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+
+if [ ! -e "$G/configs/c.1/ncm.link" ]; then
+    udc=$(ls /sys/class/udc | head -n1)
+    [ -n "$udc" ] || { echo "no USB device controller" >&2; exit 1; }
+    if [ ! -d "$G" ]; then
+        mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+        echo 0x1d6b > "$G/idVendor"
+        echo 0x0104 > "$G/idProduct"
+        echo 0x0200 > "$G/bcdUSB"
+        echo 0xEF > "$G/bDeviceClass"
+        echo 0x02 > "$G/bDeviceSubClass"
+        echo 0x01 > "$G/bDeviceProtocol"
+        echo "Wild OS" > "$G/strings/0x409/manufacturer"
+        echo "Wild OS phone" > "$G/strings/0x409/product"
+        echo "phone link" > "$G/configs/c.1/strings/0x409/configuration"
+    fi
+    mkdir -p "$F"
+    # Fixed addresses, so the PC keeps one connection for the phone.
+    echo 02:77:4c:00:00:01 > "$F/dev_addr"
+    echo 02:77:4c:00:00:02 > "$F/host_addr"
+    # A function can only be added while the gadget is unbound: the
+    # bridge's consoles drop for a moment and come back.
+    bound=$(cat "$G/UDC" 2>/dev/null || true)
+    [ -z "$bound" ] || echo "" > "$G/UDC"
+    ln -s "$F" "$G/configs/c.1/" || true
+    echo "${bound:-$udc}" > "$G/UDC"
+fi
+
+dev=$(cat "$F/ifname")
+ip addr replace 10.77.0.1/30 dev "$dev"
+ip link set "$dev" up
+exec dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 \
+    --interface="$dev" --bind-interfaces --except-interface=lo \
+    --dhcp-range=10.77.0.2,10.77.0.2,255.255.255.252,1h \
+    --dhcp-option=option:router --dhcp-option=option:dns-server \
+    --dhcp-authoritative --leasefile-ro --user=nobody --group=nogroup

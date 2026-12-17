@@ -1,0 +1,141 @@
+#!/bin/sh
+# What the phone offers a computer over its USB port (Settings > Connected
+# devices > USB), as Android's USB preferences:
+#
+#   wild-usb none     charging only
+#   wild-usb mtp      file transfer: the phone's own folders over MTP
+#   wild-usb ptp      photos: Pictures and DCIM only, as a camera
+#   wild-usb tether   USB tethering: the phone's internet, shared over NCM
+#   wild-usb midi     the phone as a USB MIDI device
+#   wild-usb status   the mode now
+#
+# The functions go on the gadget the phone link (ncm.link) and development
+# images' bridge consoles (acm.*) already use, beside theirs, which are
+# never touched. A function can only be added or removed while the gadget
+# is unbound, so a computer sees the phone leave and come back.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+G=/sys/kernel/config/usb_gadget/wild
+STATE=/run/wildos/usb-mode
+MTP_CONF=/run/wildos/umtprd.conf
+FFS=/dev/ffs-mtp
+CONN="USB tethering"
+user=$(getent passwd 1000 | cut -d: -f1)
+home=$(getent passwd 1000 | cut -d: -f6)
+
+die() { echo "$*" >&2; exit 2; }
+
+mode=${1:-}
+case "$mode" in
+    none|mtp|ptp|tether|midi) ;;
+    status) cat "$STATE" 2>/dev/null || echo none; exit 0 ;;
+    *) die "none, mtp, ptp, tether, midi or status" ;;
+esac
+
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+[ -n "$udc" ] || die "This phone's USB port cannot act as a USB device."
+
+if [ ! -d "$G" ]; then
+    mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409"
+    echo 0x1d6b > "$G/idVendor"
+    echo 0x0104 > "$G/idProduct"
+    echo 0x0200 > "$G/bcdUSB"
+    echo 0xEF > "$G/bDeviceClass"
+    echo 0x02 > "$G/bDeviceSubClass"
+    echo 0x01 > "$G/bDeviceProtocol"
+    echo "Wild OS" > "$G/strings/0x409/manufacturer"
+    echo "Wild OS phone" > "$G/strings/0x409/product"
+    echo "Wild OS" > "$G/configs/c.1/strings/0x409/configuration"
+fi
+
+bound=$(cat "$G/UDC" 2>/dev/null || true)
+[ -z "$bound" ] || echo "" > "$G/UDC"
+
+# Whatever the last mode added comes off first.
+nmcli connection down "$CONN" >/dev/null 2>&1 || true
+pkill -x umtprd 2>/dev/null || true
+for f in ffs.mtp ncm.tether midi.wild; do
+    [ -L "$G/configs/c.1/$f" ] && rm "$G/configs/c.1/$f"
+done
+if mountpoint -q "$FFS"; then
+    umount "$FFS"
+fi
+[ -d "$G/functions/ffs.mtp" ] && rmdir "$G/functions/ffs.mtp" 2>/dev/null || true
+
+bind() {
+    # Nothing left on the gadget at all: charging only, stay unbound.
+    if [ -n "$(find "$G/configs/c.1" -maxdepth 1 -type l)" ]; then
+        echo "${bound:-$udc}" > "$G/UDC"
+    fi
+}
+
+case "$mode" in
+    none)
+        bind ;;
+    mtp|ptp)
+        mkdir -p "$G/functions/ffs.mtp" "$FFS"
+        mount -t functionfs mtp "$FFS"
+        uid=$(id -u "$user") gid=$(id -g "$user")
+        {
+            echo "loop_on_disconnect 1"
+            if [ "$mode" = mtp ]; then
+                echo "storage \"$home\" \"Internal storage\" \"rw,uid=$uid,gid=$gid\""
+            else
+                mkdir -p "$home/Pictures" "$home/DCIM"
+                echo "storage \"$home/Pictures\" \"Pictures\" \"ro,uid=$uid,gid=$gid\""
+                [ -d "$home/DCIM" ] && echo "storage \"$home/DCIM\" \"DCIM\" \"ro,uid=$uid,gid=$gid\""
+            fi
+            echo "manufacturer \"Wild OS\""
+            echo "product \"Wild OS phone\""
+            echo "serial \"$(cat /etc/machine-id | cut -c1-16)\""
+            echo "firmware_version \"1\""
+            echo "interface \"MTP\""
+            echo "usb_vendor_id 0x1D6B"
+            echo "usb_product_id 0x0104"
+            # Still Imaging class either way: Windows, macOS and Linux all
+            # take it for MTP; Photos differs in what it shows.
+            echo "usb_class 0x6"
+            echo "usb_subclass 0x1"
+            echo "usb_protocol 0x1"
+            echo "usb_dev_version 0x3008"
+            echo "usb_functionfs_mode 0x1"
+            echo "usb_dev_path \"$FFS/ep0\""
+            echo "usb_epin_path \"$FFS/ep1\""
+            echo "usb_epout_path \"$FFS/ep2\""
+            echo "usb_epint_path \"$FFS/ep3\""
+            echo "usb_max_packet_size 0x200"
+        } > "$MTP_CONF"
+        # umtprd writes the function's descriptors to ep0; the gadget can
+        # only bind once they are there.
+        systemd-run --unit=wild-usb-mtp --collect -q \
+            -p ProtectSystem=strict -p ReadWritePaths="$home $FFS" \
+            /usr/bin/umtprd -conf "$MTP_CONF"
+        i=0
+        while [ ! -e "$FFS/ep1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        ln -s "$G/functions/ffs.mtp" "$G/configs/c.1/"
+        bind ;;
+    tether)
+        mkdir -p "$G/functions/ncm.tether"
+        ln -s "$G/functions/ncm.tether" "$G/configs/c.1/"
+        bind
+        dev=$(cat "$G/functions/ncm.tether/ifname")
+        # NetworkManager hands the computer an address and shares the
+        # phone's connection with it, as for the Wi-Fi hotspot.
+        if nmcli -t -f NAME connection show | grep -qx "$CONN"; then
+            nmcli connection modify "$CONN" connection.interface-name "$dev"
+        else
+            nmcli connection add type ethernet con-name "$CONN" ifname "$dev" \
+                ipv4.method shared ipv6.method ignore connection.autoconnect no >/dev/null
+        fi
+        nmcli connection up "$CONN" >/dev/null ;;
+    midi)
+        mkdir -p "$G/functions/midi.wild"
+        echo "Wild OS phone" > "$G/functions/midi.wild/id" 2>/dev/null || true
+        ln -s "$G/functions/midi.wild" "$G/configs/c.1/"
+        bind ;;
+esac
+
+mkdir -p "${STATE%/*}"
+echo "$mode" > "$STATE"

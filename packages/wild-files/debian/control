@@ -1,0 +1,30 @@
+Source: wild-files
+Section: utils
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-declarative-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-files
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         wild-ui,
+         libglib2.0-bin,
+         qml6-module-qtquick,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qt6-image-formats-plugins,
+         qt6-svg-plugins,
+         qt6-wayland,
+         xdg-user-dirs
+Recommends: wild-photos,
+            wildos-mobile-branding
+Description: Wild OS Files
+ The Wild OS file manager. Browses the folders on the phone, opens files
+ in their own app, and moves, copies, renames and deletes them.

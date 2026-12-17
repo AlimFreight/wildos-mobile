@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.wildos.Pim
+Exec=/usr/libexec/wild-pim
+SystemdService=wild-pim.service

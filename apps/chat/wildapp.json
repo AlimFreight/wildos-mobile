@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "org.wildos.Chat",
+  "name": "Tellygram",
+  "summary": "Your Telegram chats, made for Wild OS",
+  "categories": ["Messaging"],
+  "description": [
+    "An unofficial client for Telegram. It uses the Telegram API and is not made by Telegram.",
+    "Chats, groups and channels, with photos, videos, files, voice messages, reactions and secret chats. New messages arrive as notifications you can answer without opening the app.",
+    "Your contacts are never uploaded. It sees only the files you pick. No ads of its own and nothing to pay; channels show Telegram's sponsored messages, as Telegram requires of every app. Calls are not supported yet."
+  ],
+  "developer": "Wild OS",
+  "license": "GPL-3.0-or-later",
+  "version": "1.6",
+  "versionCode": 7,
+  "platform": 2,
+  "exec": "bin/wild-chat",
+  "icon": "share/icon.svg",
+  "permissions": ["network", "notifications", "audio", "background", "camera", "microphone"],
+  "uses": {
+    "network": "To send and receive your messages through Telegram",
+    "notifications": "To tell you about new messages",
+    "audio": "To play voice messages and videos",
+    "background": "To receive messages while the app is closed",
+    "camera": "To take a photo for a chat, when you tap Camera",
+    "microphone": "To record a voice message, when you tap the microphone"
+  },
+  "background": {"args": ["--background"]},
+  "share": {"mime": ["image/*", "video/*", "audio/*", "text/*", "application/*"], "args": ["--share"]}
+}

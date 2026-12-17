@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+# Debian's options, cut for a cross build: no GObject introspection, no API
+# documentation, and no man pages (help2man would have to run the arm64
+# qmicli). The symbols file is Debian's; a missing symbol still fails.
+%:
+	dh $@ --sourcedirectory=src --builddirectory=_build --buildsystem=meson
+
+override_dh_auto_configure:
+	dh_auto_configure -- -Ddefault_library=both -Dintrospection=false -Dgtk_doc=false -Dman=false
+
+# The tests run the built binaries: not under a cross build.
+override_dh_auto_test:
+
+override_dh_missing:
+	dh_missing -X.la

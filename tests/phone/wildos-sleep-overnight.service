@@ -1,0 +1,16 @@
+[Unit]
+Description=Unattended sleep soak (tests/phone/sleep-overnight.sh)
+After=multi-user.target NetworkManager.service
+
+[Service]
+Type=simple
+# Let the session and Wi-Fi settle after a boot before the first sleep. The
+# shell's own idle suspend runs meanwhile and the monotonic clock stops in
+# it, so this can take far longer than 90 s: with the default start timeout
+# (also 90 s) the unit failed on 2 Dec and the soak never resumed.
+ExecStartPre=/bin/sleep 90
+TimeoutStartSec=infinity
+ExecStart=/bin/sh /home/wild/phone-tests/sleep-overnight.sh
+
+[Install]
+WantedBy=multi-user.target

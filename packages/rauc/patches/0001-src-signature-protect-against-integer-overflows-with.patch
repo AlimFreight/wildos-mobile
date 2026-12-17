@@ -1,0 +1,45 @@
+From ae603ef8d2edf115888ffb350870bdc63fb50b40 Mon Sep 17 00:00:00 2001
+From: Jan Luebbe <jlu@pengutronix.de>
+Date: Wed, 25 Mar 2026 18:02:36 +0100
+Subject: src/signature: protect against integer overflows with
+ BIO_new_mem_buf()
+
+BIO_new_mem_buf()'s len argument is of type int, so it cannot support
+lengths exceeding 2 GiB. Reject larger lengths and additionally check
+that we have created the BIO correctly.
+
+These are only internal checks, GError handling will be added in a later
+commit.
+
+Signed-off-by: Jan Luebbe <jlu@pengutronix.de>
+---
+ src/signature.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/signature.c b/src/signature.c
+index d7c9b3bd..a872c5b7 100644
+--- a/src/signature.c
++++ b/src/signature.c
+@@ -410,11 +410,19 @@ static BIO *bytes_as_bio(GBytes *bytes)
+ 		g_error("bytes_as_bio: no data");
+ 	if (size == 0)
+ 		g_error("bytes_as_bio: size is zero");
++	if (size > INT_MAX)
++		g_error("bytes_as_bio: size is too large for BIO_new_mem_buf");
+ 
+ 	bio = BIO_new_mem_buf(data, size);
+ 	if (!bio)
+ 		g_error("bytes_as_bio: BIO_new_mem_buf() failed");
+ 
++	/* ensure that we've passed the data correctly */
++	const BUF_MEM *bio_mem_buf = NULL;
++	BIO_get_mem_ptr(bio, &bio_mem_buf);
++	g_assert(bio_mem_buf->data == data);
++	g_assert(bio_mem_buf->length == size);
++
+ 	return bio;
+ }
+ 
+-- 
+2.47.3
+

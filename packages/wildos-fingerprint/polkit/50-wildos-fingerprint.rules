@@ -1,0 +1,27 @@
+// Adding a fingerprint from Settings. fprintd's default for enroll asks the
+// person for their password through a polkit agent; Wild OS has no agent,
+// and Settings asks for the PIN itself before setup begins (behaviour spec,
+// Fingerprint setup), as it does before the Fingerprint page opens. So the
+// person at the phone may enroll and delete their own fingers.
+//
+// Verify (and listing one's own fingers, which fprintd checks under the
+// same action) is fprintd's default for the active session, but the shell
+// and apps run in systemd units outside the logind session, as
+// 49-wildos-apps.rules says. The shell was refused the list of fingers and
+// never offered fingerprint unlock. So a user with an active session
+// counts, for both.
+polkit.addRule(function(action, subject) {
+    if (action.id !== "net.reactivated.fprint.device.enroll"
+        && action.id !== "net.reactivated.fprint.device.verify")
+        return polkit.Result.NOT_HANDLED;
+    if (subject.local && subject.active)
+        return polkit.Result.YES;
+    try {
+        var state = polkit.spawn(["loginctl", "show-user", subject.user, "--property=State", "--value"]);
+        if (state.trim() === "active")
+            return polkit.Result.YES;
+    } catch (e) {
+        polkit.log("wildos-fingerprint: " + e);
+    }
+    return polkit.Result.NOT_HANDLED;
+});

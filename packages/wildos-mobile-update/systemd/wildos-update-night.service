@@ -1,0 +1,9 @@
+[Unit]
+Description=Install a Wild OS update overnight on the charger
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/update/wild-update night
+Slice=wildos-background.slice
+Nice=10
+IOSchedulingClass=idle

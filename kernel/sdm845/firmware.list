@@ -1,0 +1,13 @@
+# Firmware the OnePlus 6 and 6T load that is not device-signed, taken from
+# linux-firmware at the tag in firmware.conf (the same release as Debian trixie's
+# firmware-qcom-soc and firmware-atheros, hashes checked against both).
+# Everything signed for the phone (GPU zap shader, modem, DSPs, Venus,
+# Wi-Fi DSP image, Bluetooth NVM, speaker amp) is copied from the phone's own
+# partitions by droid-juicer at first boot into /lib/firmware/updates.
+# Format: sha256 path
+
+1c21b527d9183487cc550dabbb3f43e555df5a977a461934fc61f0635a9aa90c qcom/a630_sqe.fw
+da8d9b1b1f5c1a0b311f32567093b4828f3c80031dd8435f91ac13c664e173a6 qcom/a630_gmu.bin
+c03d801cba1233914d777644e368ea942f36064e805ba6102514dedb47e53c76 ath10k/WCN3990/hw1.0/board-2.bin
+fef6539e0127579536bc977be57a90d018b83f2931fedc3a8870fbe38d6c4127 ath10k/WCN3990/hw1.0/firmware-5.bin
+62ce092b55e5d4bd511a637b3d8b5d56bc9fb39b5fa9639ea0a54f161daff144 qca/crbtfw21.tlv

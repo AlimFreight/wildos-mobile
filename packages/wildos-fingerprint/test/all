@@ -1,0 +1,206 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for wildos-fingerprint: syntax, the units, and the runner's
+# guards before storageproxyd (prepare and start) against fake trees, as an
+# ordinary user. Nothing here needs the phone, Google's files or root.
+#
+#   packages/wildos-fingerprint/test/all
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+R=lib/wildos-fp-chroot
+fails=0
+pass() { printf 'ok    %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+
+for f in $R systemd/wildos-fprintd-resume; do bash -n "$f" && pass "syntax: $f" || fail "syntax: $f"; done
+for f in lib/wildos-fp-ctl lib/wildos-tipc-probe; do
+  python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" && pass "syntax: $f" || fail "syntax: $f"
+done
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning $R systemd/wildos-fprintd-resume && pass shellcheck || fail shellcheck
+fi
+if command -v systemd-analyze >/dev/null; then
+  out=$(systemd-analyze verify --man=no systemd/wildos-fp.service systemd/wildos-fp-prepare.service 2>&1 |
+    grep -v -e 'wildos-fp-chroot' -e 'run-oriole-persist.mount' -e 'Failed to prepare filename' -e 'is marked executable' || true)
+  [[ -z $out ]] && pass "systemd-analyze verify" || fail "systemd-analyze verify: $out"
+fi
+# No dash characters the house style forbids, anywhere in the package.
+if LC_ALL=C.UTF-8 grep -rlP '[\x{2013}\x{2014}]' --exclude-dir=src --exclude-dir=out . >/dev/null 2>&1; then
+  fail "em or en dash in: $(LC_ALL=C.UTF-8 grep -rlP '[\x{2013}\x{2014}]' --exclude-dir=src --exclude-dir=out .)"
+else
+  pass "no em or en dashes"
+fi
+# The unit's device list is exactly the sandbox's.
+devs=$(sed -n 's/^DeviceAllow=//p' systemd/wildos-fp.service | tr '\n' ';')
+[[ $devs == "/dev/trusty-ipc-dev0 rwm;/dev/goodix_fp rwm;/dev/wildos-fp/rpmb rwm;/dev/dma_heap/system rwm;/dev/wildos-fp/touch rm;char-binder rw;" ]] &&
+  pass "device allow list" || fail "device allow list: $devs"
+grep -qx 'PrivateNetwork=yes' systemd/wildos-fp.service && grep -q -- '--net' $R &&
+  pass "no network (unit and runner)" || fail "network namespace"
+grep -qx 'Restart=no' systemd/wildos-fp.service && pass "no Restart=" || fail "Restart="
+# spawn, the app loader and run: every way into the chroot drops to the
+# sandbox user. spawn does it through its user array, or for storageproxyd
+# (RAWIO) through setpriv before chroot, which keeps its one capability.
+[[ $(grep -c '"$CHROOT_BIN"' $R) == 3 &&
+   $(grep -c -- '"$CHROOT_BIN" --userspec="$FP_UID:$FP_GID"' $R) == 2 &&
+   $(grep -c -- '"$CHROOT_BIN" "${user\[@\]}"' $R) == 1 &&
+   $(grep -c -- 'local wrap=() user=(--userspec="$FP_UID:$FP_GID"' $R) == 1 &&
+   $(grep -c -- '"$SETPRIV_BIN" --reuid="$FP_UID" --regid="$FP_GID"' $R) == 1 ]] &&
+  pass "every chroot drops to the sandbox user" || fail "a chroot without --userspec"
+
+# --- the guards, against a fake tree --------------------------------------
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/lib/devices" "$T/persist/ss" "$T/parts" "$T/sysblock/sdx1" "$T/sysblock/sdx2" "$T/vendor/root/vendor/bin/hw"
+echo 'TA=g6.app' > "$T/lib/devices/oriole.conf"
+echo 'LHBM_ATTR='"$T"'/local_hbm' >> "$T/lib/devices/oriole.conf"
+echo 0 > "$T/local_hbm"
+printf 'google,gs101-oriole\0google,gs101\0' > "$T/compatible"
+head -c 4096 /dev/urandom > "$T/persist/ss/0"
+head -c 512 /dev/urandom > "$T/persist/ss/nsp"
+# Partitions as files, linked like /dev/disk/by-partlabel.
+: > "$T/sdx1"
+head -c 65536 /dev/urandom > "$T/sdx2"
+ln -s "$T/sdx1" "$T/parts/persist"
+ln -s "$T/sdx2" "$T/parts/mfg_data"
+echo 1 > "$T/sysblock/sdx1/ro"; echo 1 > "$T/sysblock/sdx2/ro"
+echo "36 25 259:1 / $T/persist ro,nodev,nosuid,noexec - ext4 /dev/sdx1 ro" > "$T/mountinfo"
+echo boot-1 > "$T/boot_id"
+echo hal > "$T/vendor/root/vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix"
+(cd "$T/vendor/root" && find . -type f -printf '%P\n' | while read -r p; do
+  printf '%s 644 %s\n' "$(sha256sum "$p" | cut -d' ' -f1)" "$p"; done) > "$T/vendor/MANIFEST"
+env_run() {
+  WILDOS_FP_TEST=1 WILDOS_FP_LIB="$T/lib" WILDOS_FP_STATE="$T/state" WILDOS_FP_RUN="$T/run" \
+    WILDOS_FP_UIDIR="$T/ui" WILDOS_FP_PERSIST="$T/persist" WILDOS_FP_PARTDIR="$T/parts" \
+    WILDOS_FP_SYSBLOCK="$T/sysblock" WILDOS_FP_MOUNTS="$T/mountinfo" WILDOS_FP_BOOT_ID="$T/boot_id" \
+    WILDOS_FP_COMPATIBLE="$T/compatible" WILDOS_FP_VENDOR="$T/vendor" "$R" "$@" 2>&1
+}
+expect() { # $1 name, $2 0|1 expected success, $3 text the output must contain, $4... command
+  local name=$1 want=$2 text=$3 out rc=0; shift 3
+  out=$(env_run "$@") || rc=$?
+  if [[ ($want == 0 && $rc == 0 || $want == 1 && $rc != 0) && $out == *"$text"* ]]; then pass "$name"
+  else fail "$name (rc $rc): $out"; fi
+}
+reboot() { rm -rf "$T/run"; echo "boot-$RANDOM" > "$T/boot_id"; }
+
+expect "start without prepare refuses" 1 "no start token" start
+expect "first prepare copies and records" 0 "prepared" prepare
+cmp -s "$T/persist/ss/0" "$T/state/persist-ss/0" && cmp -s "$T/sdx2" "$T/state/mfg_data.img" &&
+  pass "the copies match their sources" || fail "the copies"
+grep -q ' persist-ss/0$' "$T/state/provenance" && grep -q ' mfg_data.img$' "$T/state/provenance" &&
+  pass "provenance lists the copies" || fail "provenance"
+[[ -f $T/run/storageproxyd-started && -f $T/run/start-token && -f $T/state/start-pending ]] &&
+  pass "marker, token and pending set" || fail "marker, token, pending"
+[[ $(stat -c %a "$T/state") == 700 && $(stat -c %a "$T/ui/inhibit") == 1777 ]] &&
+  pass "state 0700, inhibit 1777" || fail "modes"
+[[ $(stat -c %a "$T/local_hbm") == 664 ]] && pass "the LHBM attribute is group-writable" || fail "LHBM mode"
+expect "second prepare in the same boot refuses" 1 "already ran this boot" prepare
+cp "$T/run/start-token" "$T/token.saved"
+echo 00000000000000000000000000000000 > "$T/run/start-token"
+expect "a wrong token refuses" 1 "does not match" start
+[[ ! -e $T/run/start-token ]] && pass "a token is taken even when wrong" || fail "token left behind"
+expect "a second start refuses" 1 "no start token" start
+
+reboot
+expect "a start that never got running skips one boot" 1 "never got running" prepare
+expect "the boot after that starts again" 0 "prepared" prepare
+
+reboot; rm -f "$T/state/start-pending"
+mkdir -p "$T/outside"; rm -rf "$T/state/data/vendor/goodix"; ln -s "$T/outside" "$T/state/data/vendor/goodix"
+expect "a link planted in data refuses" 1 "unexpected link" prepare
+[[ -z $(ls -A "$T/outside") ]] && pass "nothing made through the link" || fail "wrote through the link"
+rm "$T/state/data/vendor/goodix"
+
+# Trusty writes its store and authenticates it itself: a changed copy,
+# even after a crash with no clean stop, starts.
+reboot; rm -f "$T/state/start-pending"
+printf x >> "$T/state/persist-ss/0"
+expect "a TDP copy Trusty changed starts" 0 "prepared" prepare
+cp "$T/persist/ss/0" "$T/state/persist-ss/0"
+
+reboot; rm -f "$T/state/start-pending"
+cp "$T/persist/ss/0" "$T/persist0.saved"; printf y >> "$T/persist/ss/0"
+expect "a changed persist ss/0 refuses" 1 "persist's ss/0 changed" prepare
+[[ $(cat "$T/ui/off-reason") == data-check ]] && pass "the refusal is published" || fail "off-reason"
+cp "$T/persist0.saved" "$T/persist/ss/0"
+
+reboot; rm -f "$T/state/start-pending"
+sed -i 's/ ro,nodev/ rw,nodev/' "$T/mountinfo"
+expect "persist mounted read-write refuses" 1 "mounted read-write" prepare
+sed -i 's/ rw,nodev/ ro,nodev/' "$T/mountinfo"
+
+reboot; rm -f "$T/state/start-pending"; rm -rf "$T/state"
+echo 0 > "$T/sysblock/sdx2/ro"
+expect "mfg_data not read-only refuses before any copy" 1 "is not read-only" prepare
+[[ ! -e $T/state/mfg_data.img ]] && pass "nothing copied" || fail "copied despite ro=0"
+echo 1 > "$T/sysblock/sdx2/ro"
+
+reboot; rm -rf "$T/state"
+echo tampered >> "$T/vendor/root/vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix"
+expect "a vendor tree that differs from its MANIFEST refuses" 1 "does not match its MANIFEST" prepare
+
+reboot; rm -rf "$T/state"
+echo hal > "$T/vendor/root/vendor/bin/hw/android.hardware.biometrics.fingerprint-service.goodix"
+mv "$T/persist/ss/0" "$T/persist0.away"
+expect "no TDP in persist refuses" 1 "persist has no ss/0" prepare
+mv "$T/persist0.away" "$T/persist/ss/0"
+
+# --- the OnePlus 6T -----------------------------------------------------------
+F=lib/wildos-fp-fajita
+bash -n $F && pass "syntax: $F" || fail "syntax: $F"
+for f in lib/wildos-fp-fajita-setup lib/wildos-fp-exec; do
+  python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$f" && pass "syntax: $f" || fail "syntax: $f"
+done
+if command -v shellcheck >/dev/null; then
+  shellcheck -x -S warning $F && pass "shellcheck: $F" || fail "shellcheck: $F"
+fi
+devs=$(sed -n 's/^DeviceAllow=//p' systemd/wildos-fp-fajita.service | tr '\n' ';')
+[[ $devs == "/dev/qseecom rwm;/dev/ion rwm;/dev/goodix_fp rwm;/dev/wildos-fp/touch rm;/dev/wildos-fp/rpmb-sg rwm;/dev/bsg/ufs-bsg0 rwm;/dev/disk/by-partlabel/ssd rwm;/dev/disk/by-partlabel/persist rw;" ]] &&
+  pass "6T device allow list" || fail "6T device allow list: $devs"
+grep -qx 'PrivateNetwork=yes' systemd/wildos-fp-fajita.service && grep -q -- '--net' $F &&
+  pass "6T: no network (unit and runner)" || fail "6T network namespace"
+grep -qx 'Restart=no' systemd/wildos-fp-fajita.service && pass "6T: no Restart=" || fail "6T Restart="
+# The bridge drops to the sandbox user; qseecomd goes through wildos-fp-exec.
+[[ $(grep -c '"$CHROOT_BIN"' $F) == 1 && $(grep -c -- '"$CHROOT_BIN" --userspec="$FP_UID:$FP_GID"' $F) == 1 &&
+   $(grep -c -- '"$EXEC" "$ROOT" "$QSEECOMD_CAPS"' $F) == 1 ]] &&
+  pass "6T: every way into the chroot is bounded" || fail "6T: an unbounded chroot"
+grep -q 'sys_chroot\|sys_admin\|setuid\|mknod\|setpcap' <(sed -n 's/^QSEECOMD_CAPS=//p' lib/devices/fajita.conf) &&
+  fail "qseecomd keeps a capability that leaves the chroot" || pass "qseecomd's capabilities stay in the chroot"
+# The ELF reader the phone uses instead of readelf, against readelf.
+if command -v readelf >/dev/null; then
+  elf=$(readlink -f /bin/sh)
+  want=$(readelf -d "$elf" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' ')
+  got=$(python3 -c 'import runpy, sys
+s = runpy.run_path(sys.argv[1])
+print(" ".join(s["elf_info"](sys.argv[2])[0]) + " ")' lib/wildos-fp-fajita-setup "$elf" 2>&1)
+  [[ $got == "$want" ]] && pass "ELF reader agrees with readelf" || fail "ELF reader: '$got' vs '$want'"
+fi
+
+mkdir -p "$T/lib6/devices" "$T/v6/root/vendor/bin" "$T/v6/root/vendor/lib64/hw"
+cp lib/devices/fajita.conf "$T/lib6/devices/"
+echo hal > "$T/v6/root/vendor/lib64/hw/goodix.fod.sdm845.so"
+echo q > "$T/v6/root/vendor/bin/qseecomd"
+echo fajita > "$T/v6/DEVICE"
+(cd "$T/v6/root" && find . -type f -printf '%P\n' | while read -r p; do
+  printf '%s 644 %s\n' "$(sha256sum "$p" | cut -d' ' -f1)" "$p"; done) > "$T/v6/MANIFEST"
+run6() {
+  WILDOS_FP_TEST=1 WILDOS_FP_LIB="$T/lib6" WILDOS_FP_STATE="$T/s6" WILDOS_FP_RUN="$T/r6" \
+    WILDOS_FP_UIDIR="$T/u6" WILDOS_FP_BOOT_ID="$T/boot_id" "$F" "$@" 2>&1
+}
+expect6() {
+  local name=$1 want=$2 text=$3 out rc=0; shift 3
+  out=$(run6 "$@") || rc=$?
+  if [[ ($want == 0 && $rc == 0 || $want == 1 && $rc != 0) && $out == *"$text"* ]]; then pass "$name"
+  else fail "$name (rc $rc): $out"; fi
+}
+mkdir -p "$T/s6"; ln -s "$T/v6" "$T/s6/android"
+expect6 "6T: prepare with a good tree" 0 "prepared" prepare
+echo "other-boot $(date -Is)" > "$T/s6/start-pending"
+expect6 "6T: a start that never reached the bridge skips a boot" 1 "Skipping fingerprint this boot" prepare
+expect6 "6T: and the next boot tries again" 0 "prepared" prepare
+echo x >> "$T/v6/root/vendor/bin/qseecomd"
+expect6 "6T: a tree that differs from its MANIFEST refuses" 1 "does not match its MANIFEST" prepare
+rm "$T/v6/MANIFEST"
+expect6 "6T: a bring-up tree without MANIFEST refuses" 1 "bring-up tree" prepare
+
+((fails == 0)) || { echo "$fails failed"; exit 1; }
+echo "all passed"

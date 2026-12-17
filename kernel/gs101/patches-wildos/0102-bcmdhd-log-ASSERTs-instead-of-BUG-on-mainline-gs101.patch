@@ -1,0 +1,34 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] bcmdhd: log ASSERTs instead of BUG() on mainline gs101
+
+g_assert_type defaults to 1 (log only) when CUSTOMER_HW2_DEBUG is set,
+which only happens under CONFIG_SOC_GOOGLE. On mainline it fell back to 0
+and every ASSERT() became BUG(), taking down whatever task was in the
+driver (NetworkManager, with rtnl held). Match the Pixel kernel; the
+callers handle the failure after their ASSERT. g_assert_type=0 on the
+module command line still gives the old behaviour for debugging.
+---
+diff --git a/bcmdhd/linux_osl.c b/bcmdhd/linux_osl.c
+index fc86908..0221175 100644
+--- a/bcmdhd/linux_osl.c
++++ b/bcmdhd/linux_osl.c
+@@ -51,11 +51,17 @@
+ 
+ #define DUMPBUFSZ 1024
+ 
+-#if defined(CUSTOMER_HW4_DEBUG) || defined(CUSTOMER_HW2_DEBUG)
++/*
++ * Mainline gs101 builds lack CONFIG_SOC_GOOGLE and with it CUSTOMER_HW2_DEBUG,
++ * which left ASSERT() calling BUG(). The Pixel kernel this driver is tested on
++ * only logs them, and its callers recover after the ASSERT (a failed rx buffer
++ * map frees the packet), so keep that behaviour.
++ */
++#if defined(CUSTOMER_HW4_DEBUG) || defined(CUSTOMER_HW2_DEBUG) || defined(CONFIG_PCIE_GS101)
+ uint32 g_assert_type = 1; /* By Default not cause Kernel Panic */
+ #else
+ uint32 g_assert_type = 0; /* By Default Kernel Panic */
+-#endif /* CUSTOMER_HW4_DEBUG || CUSTOMER_HW2_DEBUG */
++#endif /* CUSTOMER_HW4_DEBUG || CUSTOMER_HW2_DEBUG || CONFIG_PCIE_GS101 */
+ 
+ module_param(g_assert_type, int, 0);
+ 

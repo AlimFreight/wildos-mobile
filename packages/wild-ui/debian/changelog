@@ -1,0 +1,293 @@
+wild-ui (0.4.28) trixie; urgency=medium
+
+  * The interface font follows style.conf: Albert Sans, or Atkinson
+    Hyperlegible when font is atkinson. The clock font follows it.
+  * Text size can go down to 85%.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:11:59 +0000
+
+wild-ui (0.4.27) trixie; urgency=medium
+
+  * Albert Sans is the interface font. Weights follow the type scale:
+    Bold, DemiBold and Medium land on 600, 550 and 480, nothing above 600
+    unless Bold text is on.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wild-ui (0.4.26) trixie; urgency=medium
+
+  * Show layout bounds: every visible item outlined, from Developer
+    options.
+  * Speak in the text selection toolbar, with Select to speak on.
+  * PatternPad: the pattern lock's nine points, for the lock screen and
+    Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 20:00:00 +0000
+
+wild-ui (0.4.25) trixie; urgency=medium
+
+  * Show passwords: each letter typed into a password field shows for a
+    moment before it turns into a dot.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wild-ui (0.4.24) trixie; urgency=medium
+
+  * Lagoon, Iris and Meadow join the built-in wallpapers, with their
+    colours for "Colours from your wallpaper".
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 10:00:00 +0000
+
+wild-ui (0.4.23) trixie; urgency=medium
+
+  * ListRow takes iconPath, line icon path data for an icon Icons does
+    not have (Settings > Computer's rows).
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 10:00:00 +0000
+
+wild-ui (0.4.22) trixie; urgency=medium
+
+  * The Maps icon's pulse stops with the screen: it ran in the dark and
+    kept the shell's render loop ticking 50 times a second.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 17:04:52 +0000
+
+wild-ui (0.4.21) trixie; urgency=medium
+
+  * Line icons in rows take the ink colour in the light theme.
+  * StyleReader and FollowStyle: an app on a plain Window follows the
+    look from Settings too.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 16:33:27 +0000
+
+wild-ui (0.4.20) trixie; urgency=medium
+
+  * Light theme. Theme.dark picks a light set derived from the dark
+    boards (they draw no light one): pale grey ground, white cards, ink
+    text at WCAG AA or better, the accent's own darker tone for accent
+    text and thin strokes. The hardcoded greys in ListGroup, SearchField,
+    Switch, Slider, Pressable, ListRow, Swatch, Button's light style and
+    the share sheet follow it.
+  * AppWindow follows style.conf live: appearance (and appearanceNow
+    under auto), accent, display size, text size, animation scale,
+    reduce motion and bold text change in an open app as soon as Settings
+    saves. Reduce motion is read from a11y/reduceMotion, the documented
+    key; it read a top-level key nothing wrote.
+  * Bold text: Theme.boldText and Theme.weight(); Label and the text
+    fields draw two weights heavier.
+  * BatteryIcon takes an ink colour, so it reads on a light page.
+  * The music icon's bars animate only while they are drawn. They ran in
+    every music icon whenever something played, shown or not.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:48:45 +0000
+
+wild-ui (0.4.19) trixie; urgency=medium
+
+  * Search fields put the keyboard away on Return. It stayed over the
+    results in Maps and Reel.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 11:04:14 +0000
+
+wild-ui (0.4.18) trixie; urgency=medium
+
+  * AppIcon: tiled, for a platform app's icon that is a whole tile of its
+    own. It fills the shape, cut to it, instead of sitting at 62 percent on
+    an empty tile, so store apps are the size of the rest.
+  * The Maps art's roads are cut to the tile by the shape: Qt's SVG
+    renderer ignores clipPath, and they ran off its edges.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 16:44:00 +0000
+
+wild-ui (0.4.17) trixie; urgency=medium
+
+  * Icons: bookmark, desktop and settings (the sliders the boards draw).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 17:48:01 +0000
+
+wild-ui (0.4.16) trixie; urgency=medium
+
+  * Apps follow Settings for display size, animation scale, reduce motion
+    and text size (style.conf, read at start). BatteryIcon can hide its
+    percentage.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:25:46 +0000
+
+wild-ui (0.4.15) trixie; urgency=medium
+
+  * No circular controls: buttons, keys and icon buttons are rounded
+    squares with the corner set by their size (Theme.cornerFor). Buttons
+    follow their height; the share sheet close button is square.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:40:06 +0000
+
+wild-ui (0.4.14) trixie; urgency=medium
+
+  * Grouped lists as the Settings board draws them: each row a slab of
+    its own, 3 points apart, outer corners 16 and inner 4, no dividers.
+    Row icons are bare 22 point line icons; a row that opens something
+    shows its value as a grey line under its title, with no chevron.
+  * Sliders: 40 points, 10 corners, a #2a2e36 track and an accent fill
+    with a square leading edge, no knob.
+  * Search field: 52 points, 14 corners, #1a1d23, no border.
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-ui (0.4.13) trixie; urgency=medium
+
+  * Switch: a 52 by 32 track with 9 corners (accent on, #2d3038 off) and a
+    white 24 knob with 6 corners inset 4, white in both states, sliding
+    with the boards' slight overshoot.
+  * Back is a bare chevron (22, stroke 1.8) with a 44 tap area and nothing
+    behind it, set 10 into the page margin; other single-icon buttons are
+    rounded squares with no border (Theme.shapeRadius: 22 at 70 and up,
+    16 at 50 to 69, 12 at 40 to 49, 10 below).
+  * Status bar battery: the percentage as text beside a slimmer outline
+    with nothing inside it.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:16:55 +0000
+
+wild-ui (0.4.12) trixie; urgency=medium
+
+  * Page: once content scrolls up under the status bar, the strip behind
+    the clock takes the page's colour, so text no longer shows through
+    behind the status icons.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 08:42:40 +0000
+
+wild-ui (0.4.11) trixie; urgency=medium
+
+  * App icons are the Wild set (build brief): the Colour look and the
+    default, tiles shaded top to bottom on the continuous-corner squircle,
+    a warm-white glyph and one soft drop shadow. Dark is made from it and
+    Tinted takes the accent. With live set the clock sweeps, the map's dot
+    pulses, the music bars move while playing and an unread badge shows.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-ui (0.4.10) trixie; urgency=medium
+
+  * The build brief's theme foundations: one flat accent (Glacier until a
+    swatch is picked, read from style.conf by AppWindow), surfaces and the
+    line tinted 7% and 12% by it, the Phone type scale with no size outside
+    it, the three frosted materials, the icon line rule (1.8 at 20 points and
+    up, 2.0 below) and the 0.94 press scale on buttons and tiles. AccentFill
+    and the switch, slider and avatars are flat; accent0 to accent2 stay as
+    names for the accent so older Store apps still load.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:15:00 +0000
+
+wild-ui (0.4.9) trixie; urgency=medium
+
+  * Sizes come from the screen's short side, not the window's width: an app
+    turned to landscape drew everything 2.2 times too big.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:30:00 +0000
+
+wild-ui (0.4.8) trixie; urgency=medium
+
+  * Stretch: content that fits does not move at all under a drag, as on
+    Android. Every Page, ScrollList and ScrollGrid slid about with nothing
+    to scroll. always keeps the band for pull to refresh, which Page,
+    ScrollList and ScrollGrid set when refreshable.
+  * AppWindow's own left-edge back is a drag handler: the MouseArea took
+    every press along the edge, so a page could not be scrolled by a
+    finger that started there.
+  * Sheet: a drag on the grabber that the system takes away (the edge
+    swipe for Back) puts the sheet back, rather than leaving it part way
+    down with its animation off.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:30:00 +0000
+
+wild-ui (0.4.7) trixie; urgency=medium
+
+  * The battery number is 8 px: font.pixelSize is an int, and 8.2 stopped
+    BatteryIcon loading, which took the status bar and the shell with it.
+  * SignalBars' letter spacing no longer reads its own font, a binding loop
+    logged on every status bar update.
+  * ListRow: the value gives way before the title wraps. "Network and
+    internet" broke onto two lines beside "Ye Old Wifi".
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 09:40:00 +0000
+
+wild-ui (0.4.6) trixie; urgency=medium
+
+  * Overscroll is the rubber band (polish doc M4): past an end the content
+    follows the finger with growing resistance and springs back, instead
+    of Android's stretch, which scaled the page.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 23:55:00 +0000
+
+wild-ui (0.4.5) trixie; urgency=medium
+
+  * WifiFan, SignalBars and BatteryIcon: signal and battery as symbols
+    (polish doc W2, W3, Status bar board), never words or a bare
+    percentage.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 23:10:00 +0000
+
+wild-ui (0.4.4) trixie; urgency=medium
+
+  * TextField: the whole field takes the tap, not only the line of text in
+    it, so the keyboard opens on the first tap.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:50:00 +0000
+
+wild-ui (0.4.3) trixie; urgency=medium
+
+  * Spinner: an accent arc that turns while something is looked for.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:10:00 +0000
+
+wild-ui (0.4.2) trixie; urgency=medium
+
+  * TextSelection counts double-taps itself.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 19:10:00 +0000
+
+wild-ui (0.4.1) trixie; urgency=medium
+
+  * Stretch: report the overscroll as settled once it is all but gone.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:50:00 +0000
+
+wild-ui (0.4.0) trixie; urgency=medium
+
+  * Android parity inside apps: stretch overscroll on every scrollable
+    (Stretch, Page, ScrollList, ScrollGrid), pull to refresh
+    (RefreshControl), touch text selection with handles, magnifier and a
+    Cut / Copy / Paste / Select all toolbar (TextSelection, TextField,
+    SelectableText, SearchField), and the Back key for pages and sheets
+    (BackHandlers, AppWindow.back).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:30:00 +0000
+
+wild-ui (0.3.1) trixie; urgency=medium
+
+  * Theme.motionScale (AppWindow.motionScale) stretches every duration for
+    checking motion frame by frame.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:40:00 +0000
+
+wild-ui (0.3.0) trixie; urgency=medium
+
+  * AppIcon and AppIconArt.js: the Icons board's app icons (Dark, Tinted,
+    Colour; rounded square, circle, squircle, natural), shared with the
+    shell.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:00:00 +0000
+
+wild-ui (0.2.0) trixie; urgency=medium
+
+  * Board v3: rounded rectangles in place of pills (controls, chips and
+    fields 14, cards 22, banners 14, large buttons 22, small buttons 16).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 16:30:00 +0000
+
+wild-ui (0.1.0) trixie; urgency=medium
+
+  * First version: Theme, page structure, lists, switches, buttons, search,
+    chips, tiles, sheets and icons from the second-pass design.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 12:00:00 +0000

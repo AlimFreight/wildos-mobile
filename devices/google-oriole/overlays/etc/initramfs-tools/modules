@@ -1,0 +1,28 @@
+# The Pixel 6's unlock screen and root, in the order they are loaded.
+# Firmware interface, clocks and power: everything the display waits for.
+exynos_mailbox
+mailbox_wc
+acpm_protocol
+sec_acpm
+clk_acpm
+gpio_regmap
+gpio_s2mpg1x
+gpio_max77759
+slg51000_regulator
+reset_gpio
+# The display: its IOMMU first (without it the panel shows noise), then
+# the DSI PHY, the display controller and the panel.
+samsung_iommu_group
+samsung_iommu
+phy_exynos_mipi_gs101
+backlight
+gs101-drm
+panel-samsung-s6e3fc3
+# The root: the encrypted data partition, the verified system image and the
+# development /usr overlay.
+dm_crypt
+aes_ce_blk
+xts
+dm_verity
+erofs
+overlay

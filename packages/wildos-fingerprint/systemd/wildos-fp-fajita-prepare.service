@@ -1,0 +1,26 @@
+# The host side of the OnePlus 6T's fingerprint, as root and outside the
+# sandbox: loads wildos_qsee and goodix_oneplus_fp, puts cmnlib where the
+# kernel's firmware loader finds it, gives the bridge its three sysfs
+# attributes, and skips a boot after a start that never reached the bridge
+# (it may have reset the phone). Separate from wildos-fp-fajita.service,
+# whose device policy is fixed when it starts and whose sandbox can neither
+# load modules nor write /sys.
+[Unit]
+Description=Wild OS fingerprint: host checks before OnePlus's stack starts
+Documentation=file:///usr/share/doc/wildos-fingerprint/README.md
+ConditionFirmware=device-tree-compatible(oneplus,fajita)
+ConditionPathExists=/var/lib/wildos-fp/android/root
+Wants=wildos-fp-fajita-setup.service
+After=wildos-fp-fajita-setup.service systemd-udevd.service systemd-modules-load.service fajita-sensor-files.service
+Before=wildos-fp-fajita.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos-fp/wildos-fp-fajita prepare
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077

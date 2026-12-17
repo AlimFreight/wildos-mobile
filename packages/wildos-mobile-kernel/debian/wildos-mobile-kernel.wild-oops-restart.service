@@ -1,0 +1,11 @@
+[Unit]
+Description=Restart the phone after a kernel oops, once it is logged
+After=systemd-journald.service
+
+[Service]
+ExecStart=/usr/lib/wildos-mobile/wild-oops-restart
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

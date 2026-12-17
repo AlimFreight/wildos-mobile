@@ -1,0 +1,29 @@
+Source: wild-ui
+Section: libs
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-ui
+Architecture: arm64 amd64
+Depends: ${misc:Depends},
+         wildos-mobile-branding,
+         qml6-module-qt-labs-folderlistmodel,
+         qml6-module-qtcore,
+         qml6-module-qtquick,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript,
+         qt6-svg-plugins,
+         qml6-module-qttexttospeech,
+         qt6-speech-speechd-plugin,
+         speech-dispatcher-espeak-ng
+Description: Wild OS app design language for Qt Quick
+ The QML module Wild.Ui: the Wild OS theme (colours, type, spacing, radii
+ and motion) and the components every Wild OS app is built from, such as
+ pages with the shared push transition, list groups and rows, switches,
+ segmented controls, buttons, search fields, chips, action tiles, sheets,
+ status cards and the line icons from the design.

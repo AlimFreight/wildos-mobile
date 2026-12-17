@@ -1,0 +1,18 @@
+From: Manuel Traut <manut@mecka.net>
+Date: Sat, 28 Mar 2026 12:40:39 +0100
+Subject: neard.service.in: Install in multi-user.target
+
+Signed-off-by: Manuel Traut <manut@mecka.net>
+---
+ src/neard.service.in | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/neard.service.in b/src/neard.service.in
+index dfa238c..bd8fa6b 100644
+--- a/src/neard.service.in
++++ b/src/neard.service.in
+@@ -10,3 +10,4 @@ LimitNPROC=1
+ 
+ [Install]
+ Alias=dbus-org.neard.service
++WantedBy=multi-user.target

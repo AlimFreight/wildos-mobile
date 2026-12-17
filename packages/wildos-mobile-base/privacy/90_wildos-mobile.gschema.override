@@ -1,0 +1,18 @@
+[org.gnome.system.location]
+enabled=false
+
+[org.gnome.desktop.privacy]
+report-technical-problems=false
+send-software-usage-stats=false
+remember-recent-files=false
+
+[org.gnome.desktop.a11y.applications]
+# phosh-osk-stub only shows when the screen keyboard is enabled; on a
+# phone with no keyboard it always is.
+screen-keyboard-enabled=true
+
+[sm.puri.phosh.osk]
+# Show the keyboard for every text field even when the system sees a
+# hardware keyboard: the emulator always has one, and a phone's own buttons
+# can be reported as one. A Bluetooth keyboard user can still hide it.
+ignore-hw-keyboards=true

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Adaptive charging (Settings > Battery > Charging): holds the battery at
+# 80% while the phone charges overnight and lets it finish to 100% in the
+# two hours before the next alarm, so it sits full for as short a time as
+# it can. Clock's wild-alarmd writes when that alarm is. Run every ten
+# minutes by wild-adaptive-charge.timer; does nothing unless Adaptive is
+# chosen.
+set -u
+
+[ -e /etc/wildos/adaptive-charging ] || exit 0
+
+now=$(date +%s)
+next=
+for f in /home/*/.local/state/wildos/next-alarm; do
+    [ -r "$f" ] || continue
+    read -r t < "$f" || continue
+    case "$t" in ''|*[!0-9]*) continue ;; esac
+    if [ -z "$next" ] || [ "$t" -lt "$next" ]; then
+        next=$t
+    fi
+done
+
+# No alarm in the next 14 hours: nothing says when the phone is wanted, so
+# it charges to full as it would without Adaptive.
+level=100
+if [ -n "$next" ]; then
+    left=$((next - now))
+    if [ "$left" -gt 7200 ] && [ "$left" -lt 50400 ]; then
+        level=80
+    fi
+fi
+for f in /sys/class/power_supply/*/charge_control_end_threshold; do
+    [ -w "$f" ] || continue
+    [ "$(cat "$f")" = "$level" ] || echo "$level" > "$f"
+done

@@ -1,0 +1,1069 @@
+wild-shell (0.3.96) trixie; urgency=medium
+
+  * The shell draws in the font chosen in setup or Settings (Albert Sans
+    or Atkinson Hyperlegible), and follows text sizes down to 85%.
+  * A hidden app can still ask for the dark look (X-WildOS-Appearance),
+    so the status bar stays white over setup in the light theme.
+  * The home bar's touch strip shrinks while the keyboard is up, so low
+    taps on the space bar no longer go home.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:11:59 +0000
+
+wild-shell (0.3.95) trixie; urgency=medium
+
+  * Depends on gnome-session-common, which ships the systemd user units
+    the session starts through (gnome-session-wayland@.target). Phrog had
+    pulled it in; without it gnome-session fell back to its old start-up,
+    the shell ran outside org.wildos.Shell.service and boot-health rolled
+    the update back.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 18:20:00 +0000
+
+wild-shell (0.3.94) trixie; urgency=medium
+
+  * Albert Sans everywhere, with the type scale's weights (600, 550, 480
+    for Bold, DemiBold, Medium).
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wild-shell (0.3.93) trixie; urgency=medium
+
+  * The shell starts again: the bubbles' notification handler is a property
+    of the shell like its other handlers. 0.3.92's Main.qml did not load
+    ("Cannot assign to non-existent default property"), so the session
+    ended at once.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 12:00:00 +0000
+
+wild-shell (0.3.92) trixie; urgency=medium
+
+  * Show taps, Pointer location and Show frame rate are passed on to the
+    compositor from Developer options.
+  * The magnifier button steps magnification 1, 2 and 3 times.
+  * A notice when an app pastes what another copied.
+  * Lift to wake, Lift to check and Flip to silence, from the
+    accelerometer while it matters.
+  * Always-on display: a dim clock with the panel at its lowest, moved a
+    little every minute.
+  * The lock screen takes a password or a pattern where Settings chose
+    one.
+  * Bubbles: messages in a conversation float as their app's icon, to
+    open the conversation or drop on the cross.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 20:00:00 +0000
+
+wild-shell (0.3.91) trixie; urgency=medium
+
+  * Emergency alerts (cell broadcast) show over everything with the alert
+    tone, and vibrate when Vibration is on.
+  * 3-button navigation: Back, Home and Recent apps along the bottom.
+  * The pull-down's tiles over the lock screen when Show controls is on,
+    without Settings, editing or notifications until unlocked.
+  * The accessibility menu: a button that opens a large grid of the
+    buttons' and gestures' actions.
+  * Clock's ringing alarm shows over the lock screen and lights it.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 19:00:00 +0000
+
+wild-shell (0.3.90) trixie; urgency=medium
+
+  * Colour correction (red-green, blue-yellow, greyscale) in the colour pass.
+  * Emergency SOS on five presses of the power button; the power button
+    ends a call when that is chosen.
+  * Flash notifications blink the camera light; touch sounds through
+    feedbackd, so vibrate and silent hush them.
+  * Media: the last thing played stays on home after a restart, ready to
+    resume, when Resume after restart is on.
+  * One-time codes are never readable on the lock screen unless Sensitive
+    notifications is on.
+  * Screen time: how long each app is in front, kept on the phone.
+  * Focus: distracting apps are paused, by hand or on a schedule.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 17:00:00 +0000
+
+wild-shell (0.3.89) trixie; urgency=medium
+
+  * An app opening that never finished no longer leaves the shell stuck:
+    after 10 s the app is shown if it has a window, home if not. Settings,
+    already running, once left home dimmed with every gesture dead.
+  * No player on the lock screen or home until something is loaded: a
+    music app frozen in the background showed an empty player pill.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 07 Dec 2026 13:40:00 +0000
+
+wild-shell (0.3.88) trixie; urgency=medium
+
+  * Fingerprint on the OnePlus 6T: a white spot under the finger, above
+    everything, while it is on the sensor. The 6T's panel only brightens as
+    a whole, so the optical sensor saw a dark screen and every capture was
+    empty.
+  * The OnePlus 6T's alert slider sets the ringer, as on OxygenOS: top
+    silent, middle vibrate, bottom ring, from the moment the shell starts.
+  * A lid switch (a flip cover over the 6T's hall sensor) turns the screen
+    off and locks when the cover closes, and on when it opens.
+  * Camera and microphone access are on until turned off, as on Android;
+    a new phone started with both off.
+  * Calls: held to the ear, the proximity sensor turns the screen off so
+    a cheek presses nothing, and back on when the phone comes away.
+  * Tap to wake ignores taps while the proximity sensor is covered, in a
+    pocket or a bag (power/pocket, Settings' Prevent accidental touches).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 21:00:00 +0000
+
+wild-shell (0.3.87) trixie; urgency=medium
+
+  * Tap to wake on the OnePlus 6T: the switch is also looked for on rmi4
+    touchscreens, and a wake from the rmi4_i2c interrupt counts as a touch.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 16:30:00 +0000
+
+wild-shell (0.3.86) trixie; urgency=medium
+
+  * Keeps a small picture of the home screen (wildos/home-preview.jpg in
+    the runtime folder) while home sits on screen unlocked, at most every
+    5 minutes, for the phone link to show on the computer.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 16:20:00 +0000
+
+wild-shell (0.3.85) trixie; urgency=medium
+
+  * Approve sheet: the fingerprint target sits over the sensor, wherever
+    the phone has it (from the fingerprint bridge, as on the lock screen),
+    at the bottom of the sheet, which reaches down to it; the hint moves
+    above it. Without a known sensor it stays centred.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 16:00:00 +0000
+
+wild-shell (0.3.84) trixie; urgency=medium
+
+  * Status bar: the mobile bars showed four full bars whenever
+    ModemManager knew a modem, even one with no SIM. They now show the
+    modem's signal and radio, and the no service cross without a SIM or
+    network.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 15:10:00 +0000
+
+wild-shell (0.3.83) trixie; urgency=medium
+
+  * Recents: an app asked to close that was still open six seconds later,
+    with Recents still up, kept its window hidden on its card, so it
+    looked missing. Its window shows again.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 13:10:00 +0000
+
+wild-shell (0.3.82) trixie; urgency=medium
+
+  * Display > Colours: Natural maps the wide-gamut panel onto sRGB,
+    Boosted is that with saturation up a tenth, Adaptive (the default, as
+    on a Pixel) is the panel's own colours. One matrix in the compositor's
+    colour pass, before inversion, Night Light and Extra dim.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 12:40:00 +0000
+
+wild-shell (0.3.81) trixie; urgency=medium
+
+  * The approval sheet: when the paired computer asks this phone to
+    approve an admin prompt, a sign-in, an unlock or an SSH key, the
+    sheet comes up over everything, the lock screen included, with what
+    asked, what it changes and a countdown from at most 60 seconds. The
+    fingerprint approves (the PIN where there is none), Deny refuses, and
+    approving never unlocks the phone. Answers go to the wildos-link
+    daemon, which signs them (org.wildos.Link RespondApproval). The PIN is
+    typed on the lock screen's own pad: no keyboard comes up over the
+    lock screen.
+  * org.wildos.Shell.Notifications: the phone link agent can read the
+    shade's notifications and reply, act on or dismiss them, so the
+    computer mirrors them in step. Only wild-link-agent may use it, and
+    its signals go to that agent alone.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 08:35:00 +0000
+
+wild-shell (0.3.80) trixie; urgency=medium
+
+  * Sandboxed apps get a copy of style.conf alone, so they follow
+    dark or light, accent and text size.
+  * The home bar's band under a light app is the app's ground, not a
+    black stripe.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 16:15:26 +0000
+
+wild-shell (0.3.79) trixie; urgency=medium
+
+  * Light theme: the pull-down, notifications, menus, sheets, home's
+    widgets and All apps follow style.conf appearance, live; home's
+    labels, the lock screen, recent apps, the volume bar and the power
+    menu keep the dark look on the wallpaper. Over a light app the status
+    bar and home bar turn dark (X-WildOS-Appearance=dark in an app's
+    desktop file keeps them white over it). Auto follows sunset and
+    sunrise and is written to style.conf appearanceNow for the apps, and
+    GNOME's color-scheme for GTK.
+  * Bold text: every weight in the shell two steps heavier, live.
+  * Battery saver: the Saver tile prefers power-profiles-daemon's UPower
+    name, follows the daemon when it starts after the shell or restarts,
+    and reads the profile back after a switch. While saver is on, live
+    icons are still, the camera and microphone check runs every 10 s
+    instead of 3, and timed animations run at 0.6 of their length. The
+    shell no longer turns saver on by level; wild-power-saver does.
+    Holding the tile opens Battery Saver itself.
+  * Screen off: the camera and microphone check (a walk over every
+    process's open files every 3 s) stops with the screen and catches up
+    on waking. The volume is read only when a sink changes, not on every
+    stream event, which during music started a wpctl several times a
+    second. Edit mode's wiggle stops with the screen.
+  * The session takes the user's environment.d, so the language picked in
+    Settings reaches the shell and the apps it starts.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:48:45 +0000
+
+wild-shell (0.3.78) trixie; urgency=medium
+
+  * Adaptive brightness: the screen follows the room's light while it is
+    on, and a level picked by hand shifts the curve for good. It was
+    never built.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:20:06 +0000
+
+wild-shell (0.3.77) trixie; urgency=medium
+
+  * Snooze on a notification offers 15 min, 1 hour and 2 hours again and
+    snoozes it. It showed an empty card with an X.
+  * Reply on a notification opens a reply field on the card and sends the
+    text to the app. Chat and Zignal never got their replies.
+  * Tapping a banner opens the app: its default action, else the app
+    itself. It opened the pull-down.
+  * The Data tile wakes up when ModemManager finds the modem after the
+    shell has started, as it does at boot. Holding it opens Mobile network.
+  * The Night Light tile shows On while the schedule has it on, and a tap
+    turns it off until the scheduled stretch ends.
+  * Edit controls no longer offers Cast and Scan code, which can do
+    nothing. A layout that has them drops them.
+  * The pull-down follows a new layout in shell.conf, as after Reset in
+    Settings, without a restart.
+  * Lock screen notifications honour Don't show (none) and Hide silent
+    (hide-silent: everything but low urgency). Don't show showed a count.
+  * The portal does not ask for the camera, microphone or location while
+    its pull-down switch is off.
+  * A failed uninstall from the long-press menu says so in a notification.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:01:10 +0000
+
+wild-shell (0.3.76) trixie; urgency=medium
+
+  * Nothing animates with the screen off. The lock screen's fingerprint
+    pulse and the live home icons kept running in the dark, about a tenth
+    of a core all night. Android stays paused for an hour after its last
+    app, not ten minutes, so it opens again at once.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 14:23:08 +0000
+
+wild-shell (0.3.75) trixie; urgency=medium
+
+  * Android is paused 10 s after none of its apps is in front or the
+    screen goes off, and carries on when one comes back. An Android app
+    left in Recent apps kept it running flat out, and the phone ran hot
+    in standby.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 14:03:44 +0000
+
+wild-shell (0.3.73) trixie; urgency=medium
+
+  * The shell is GeoClue's agent. Without one GeoClue answered no app,
+    so Maps' locate never reached the GPS and the location icon never
+    showed. It applies the Location switch; apps are asked by the broker.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 13:56:25 +0000
+
+wild-shell (0.3.72) trixie; urgency=medium
+
+  * The card an app opens from shows only its icon, not its name too.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 12:44:30 +0000
+
+wild-shell (0.3.71) trixie; urgency=medium
+
+  * Camera, microphone and location in use as the StatusBar board draws
+    them: the green chip with the video camera, microphone or pin for
+    2 s, then a 7 point green dot alone in the top right corner while it
+    stays in use. The chip used to shrink into a dot inside the row.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 12:19:48 +0000
+
+wild-shell (0.3.70) trixie; urgency=medium
+
+  * Tap to wake works once the phone has gone to sleep. The tap woke it,
+    but the touch controller reported a reset instead of the tap, so the
+    screen stayed off; the shell now goes by what woke the phone.
+  * Recent apps writes which apps it shows each time it opens, to catch
+    an open app missing from it.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 09:23:57 +0000
+
+wild-shell (0.3.69) trixie; urgency=medium
+
+  * Home: the app row under the widgets is kept clear. With Favourites
+    and Music both showing, the top row sat on the Music card; apps there
+    move to a free cell, or on to the next page, as on Android.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 08:49:52 +0000
+
+wild-shell (0.3.68) trixie; urgency=medium
+
+  * Home widgets: Favourites shows the people starred in Contacts and
+    stays on home when there are none, as a way to add them. Music stays
+    too, saying nothing is playing, and opens Music. Add widget no longer
+    offers Remove for Weather and Timer, which have nothing to show yet.
+  * Privacy dots: camera and microphone use is seen again. The patterns
+    that looked for them had lost their backslashes and never matched.
+  * A saved screen recording's notice shows the camera icon and opens the
+    video in Photos.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 08:43:31 +0000
+
+wild-shell (0.3.67) trixie; urgency=medium
+
+  * All apps: holding an app on home offers Remove from home, one that is
+    not offers Add to home. The Store had only App info.
+  * Recent apps: closing the last app goes home instead of leaving an
+    empty screen, and a closing window stays hidden until it has gone.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 08:08:19 +0000
+
+wild-shell (0.3.66) trixie; urgency=medium
+
+  * The screen stays upright while an Android app is open or opening.
+    Turning it took Android's display away: Waydroid's display driver
+    was disconnected or Android restarted, every Android window with it,
+    and Android apps then opened black. With none open, Android stays
+    frozen for ten minutes so the next one opens at once; an app that
+    wants the screen turned in that time stops Android first.
+  * The home bar hides in place instead of unmapping. Unmapped, it gave
+    every app the whole screen and then took it back; Android rebuilt
+    its display and every Android window each time, a black flash on
+    Recent apps, the lock screen and prompts, and Android apps coming
+    back as if launched afresh. The bar tells a finger from a pointer by
+    the press, not by hover, which went stale on a bar that stays mapped.
+  * An Android app opened while Android has stopped keeps its launch card
+    up while Android starts (up to 75 s), rather than giving up after 8,
+    or taking Waydroid's own start-up window for the app.
+  * Android apps start Android as its own unit (wildos-android.service)
+    and Android is stopped through it. Run inside the first launch, it
+    outlived being stopped and every later Android app waited forever.
+    The launch runs outside an app scope: wildos-perfd froze the empty
+    scope, launcher and all, while Android was starting.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 18:03:27 +0000
+
+wild-shell (0.3.65) trixie; urgency=medium
+
+  * All apps shows only the Android apps the person installed, not
+    Waydroid's own entry or the stock LineageOS apps, and their icons full
+    size like a store app's.
+  * No icon request for an app with no id yet (a window that has not
+    named itself): the provider was asked for an icon with no name.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 16:51:36 +0000
+
+wild-shell (0.3.64) trixie; urgency=medium
+
+  * Store apps' icons are full size: their icon is a whole tile, and it
+    was shrunk onto a second one.
+  * The new app dot no longer falls outside the cell beside a long name.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 16:44:00 +0000
+
+wild-shell (0.3.63) trixie; urgency=medium
+
+  * A tap on the home bar goes home. It was taken as a swipe too short to
+    count, so the app sprang back with home flashing behind it.
+  * Location in use shows the green chip for 2 s, then the dot, as the
+    camera and microphone do (the status bar board).
+  * Closing an app from Recent apps: the windows of the other cards glide
+    with their cards into the gap. They were left behind and jumped.
+  * Screen recording uses wild-screenrec: the screen stays at full speed
+    while recording, at the screen's full resolution. wf-recorder's copy
+    cost the compositor 147 ms a frame.
+  * A tap on the red recording chip stops the recording on home too: the
+    top edge's strip took the tap and opened the pull-down.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 14:10:00 +0000
+
+wild-shell (0.3.62) trixie; urgency=medium
+
+  * A permission prompt goes when the app that asked ends: it stayed up for
+    an app that was gone, with the home bar hidden behind it.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 10:09:30 +0000
+
+wild-shell (0.3.61) trixie; urgency=medium
+
+  * The journal says what the home bar decided and why (wild.shell.gesture)
+    and what is on screen at each change (wild.shell.state, now on).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 09:31:12 +0000
+
+wild-shell (0.3.60) trixie; urgency=medium
+
+  * A swipe up from the bar goes home unless it pauses on the way; slow
+    swipes past 110pt used to open recent apps.
+  * Screen recording at half size, x264 ultrafast on two threads, niced,
+    and only frames the screen redraws: 46 CPU seconds over six swipes
+    before, under 6 now. Its notice is the
+    shell's own, not Photos'.
+  * Browser takes the dock's browser place, and moves into the place of
+    Web or Firefox in the dock when either is removed.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 18:41:01 +0000
+
+wild-shell (0.3.57) trixie; urgency=medium
+
+  * Night Light's Custom time follows the hours picked in Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 16:58:38 +0000
+
+wild-shell (0.3.56) trixie; urgency=medium
+
+  * Screen recording: the Screen record tile closes the pull-down and
+    records with wf-recorder (H.264, x264 veryfast, no sound) to Videos,
+    Screen recordings; the red time in the status bar stops it, and a
+    notification says where it went.
+  * The Night Light tile is the shell's own Night Light.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 16:17:36 +0000
+
+wild-shell (0.3.54) trixie; urgency=medium
+
+  * Recent apps from the swipe up: the pause arms them with a tick and the
+    window stays under the finger until it lets go (a flick up still goes
+    home), and their backdrop shows at once instead of fading in over home.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 16:12:20 +0000
+
+wild-shell (0.3.53) trixie; urgency=medium
+
+  * Night Light, Extra dim and colour inversion as a colour matrix the
+    compositor draws through (Night Light follows a black body, 5500 to
+    2700 K), in place of the overlays.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 15:19:18 +0000
+
+wild-shell (0.3.51) trixie; urgency=medium
+
+  * Notification dots on home icons, and Snooze behind a swiped
+    notification, follow Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:53:49 +0000
+
+wild-shell (0.3.50) trixie; urgency=medium
+
+  * The volume keeps Settings' left and right balance.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:47:36 +0000
+
+wild-shell (0.3.49) trixie; urgency=medium
+
+  * Sounds: the Wild OS sound theme (ringtones, notification and alarm
+    sounds, charging, lock and key sounds, from tools/make-sounds.py).
+    New notifications play the chosen sound at the Ring and notifications
+    volume, quieter in a burst, and vibrate; the ringtone and alarm sound
+    go into the user's feedbackd theme.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:33:28 +0000
+
+wild-shell (0.3.48) trixie; urgency=medium
+
+  * Touch and hold delay, notification banner time and the pinned media
+    player follow Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:20:33 +0000
+
+wild-shell (0.3.47) trixie; urgency=medium
+
+  * Battery saver by schedule and off when charged, and Lockdown in the
+    power menu follow Settings.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:09:08 +0000
+
+wild-shell (0.3.46) trixie; urgency=medium
+
+  * Night Light (a warm wash, by hand or sunset to sunrise worked out from
+    the time zone's city) and Extra dim, as a layer over everything.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:53:26 +0000
+
+wild-shell (0.3.45) trixie; urgency=medium
+
+  * Vibration settings: Touch feedback gates the shell's haptics; ring,
+    notification and alarm vibration turn off through a child feedbackd
+    theme the shell writes (and links back when all are on).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:44:49 +0000
+
+wild-shell (0.3.44) trixie; urgency=medium
+
+  * Follows more Settings rows: 24-hour clock, battery percentage, display
+    size, animation scale, scrambled PIN pad, media player on the lock
+    screen, Back sensitivity and double press power for camera.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:25:46 +0000
+
+wild-shell (0.3.42) trixie; urgency=medium
+
+  * The keyboard goes away as soon as the home bar is touched, and on the
+    way home or into recent apps, as on Android. Left up, the app's
+    window changed under the swipe (a flicker) and the keyboard stayed
+    open over home.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 13:17:29 +0000
+
+wild-shell (0.3.41) trixie; urgency=medium
+
+  * Recent apps: a card pushed up fades as it goes, gone by about half
+    its height; when it closes, the other cards glide into the gap and
+    the centre follows them, instead of snapping across.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 12:58:07 +0000
+
+wild-shell (0.3.40) trixie; urgency=medium
+
+  * Back that closes an app (its first page) goes home: the shell
+    remembers which app it sent Back to and goes home if that app closes
+    within two seconds. Phoc focuses the next window before it reports
+    the close, so following the app in front picked the wrong one.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 12:41:46 +0000
+
+wild-shell (0.3.38) trixie; urgency=medium
+
+  * The PIN screen no longer shows a fingerprint mark between Emergency
+    call and Back; the sensor shows where it really is on the lock face.
+  * An app closing itself (Back on its first page, its own quit) goes
+    home, as on Android, instead of showing whichever app Phoc focused
+    next (Settings closed into an old Camera window).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 12:34:30 +0000
+
+wild-shell (0.3.37) trixie; urgency=medium
+
+  * Power menu: tonal tiles with no borders (Power off an accent tint,
+    Restart and Lockdown 8% white, Emergency a soft red); no "press the
+    power button again" hint; Slide to power off is a rounded track with
+    a white rounded-square knob.
+  * Lock screen notifications start just under the clock, and the area
+    stops above the fingerprint sensor wherever the phone has it, fading
+    at that edge. The count ("4 notifications", Unlock to view) stays
+    the default; the other modes list every notification there.
+  * PIN dots are diamonds: 11 point squares turned 45 degrees with 2 point
+    corners, an outline when empty, solid white with a pop when entered.
+    A PIN of six or more digits goes in as its last digit lands
+    (lock/autoConfirm now on by default).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 11:11:12 +0000
+
+wild-shell (0.3.35) trixie; urgency=medium
+
+  * Pull-down tiles, first pull and expanded alike: wide two-column tiles
+    (64 high, 60 opened) in rgba(28,31,37,0.8) with an icon square, the
+    name and a state line (the Wi-Fi network, On, Off, In use, Auto).
+    Only the icon square shows the state: the accent on, amber while
+    the camera, microphone or location is in use, #2a2e36 off. Same
+    tiles, same order; no card behind them.
+  * Pull-down sliders are 44 high with an accent fill and square leading
+    edge; what is playing has its own card with 48 point artwork and a
+    rounded-square play button; header buttons are 12 point rounded
+    squares. The Edit controls and Notifications buttons under the
+    expanded view are gone (Edit is in the header).
+  * Notifications in the pull-down are condensed rows in a gapped stack:
+    icon, title, app and time, a one-line preview. A tap opens one in
+    place with the whole text and its actions (Open, Reply, and the
+    app's own, which the model now passes on); the inline reply box is
+    gone.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:58:22 +0000
+
+wild-shell (0.3.34) trixie; urgency=medium
+
+  * No circular controls: buttons, keys and icon buttons are rounded
+    squares with the corner set by their size (Theme.cornerFor). Covers the PIN
+    keys and Enter, the lock screen torch and camera, the volume mode
+    button, pull-down header buttons, media play and notification
+    actions. The fingerprint marks keep their circles.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:40:06 +0000
+
+wild-shell (0.3.33) trixie; urgency=medium
+
+  * Cards are #1a1d23 with no border; buttons that were outlines are 8%
+    white with no border.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:28:15 +0000
+
+wild-shell (0.3.32) trixie; urgency=medium
+
+  * The old peach accent on the lock screen and volume bar is the theme
+    accent text colour.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 10:16:55 +0000
+
+wild-shell (0.3.31) trixie; urgency=medium
+
+  * A double press of the power key leaves a time mark in
+    $XDG_RUNTIME_DIR/wildos/camera-power-press for the camera's Quick
+    capture, whether the camera starts or was already open.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 09:45:11 +0000
+
+wild-shell (0.3.30) trixie; urgency=medium
+
+  * The lock screen no longer comes up sideways after locking from an app
+    in landscape: the screen turns upright as it fades out, a turn asked
+    for while the screen is off is made as it comes back, and a shell
+    started with the screen turned puts it upright.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 15:46:00 +0000
+
+wild-shell (0.3.29) trixie; urgency=medium
+
+  * Home arranged as Android's launcher (measured on a OnePlus 6T): a grid
+    of four columns filling the page, a dock of four under it the same on
+    every page, the search pill at the bottom. Dragging an app shrinks the
+    page to a card with the pages either side showing, outlines the cell
+    nearest the finger (in a page or the dock), moves an app already there
+    to the nearest free cell, and offers Remove at the top. No wiggle mode
+    for a drag.
+  * Laid out to the Home board and build brief: a 4 x 4 grid (5 x 5 in
+    Customise home) anchored above the dock, the at-a-glance line at the
+    top, no search on home (it is at the top of All apps). Saving the dock
+    and the pages no longer loses apps between the two.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 15:15:00 +0000
+
+wild-shell (0.3.28) trixie; urgency=medium
+
+  * gsd-power no longer changes the brightness (ambient-enabled and
+    idle-dim off): with the Pixel's light sensor under the panel it chased
+    the screen's own light and pulsed the brightness every second.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 13:45:00 +0000
+
+wild-shell (0.3.27) trixie; urgency=medium
+
+  * Apps on home keep the cell they are put in, as on Android: a gap stays a
+    gap, dropping an app on an empty cell leaves it there, dropping it on
+    another app swaps the two, and an app taken off home leaves its cell
+    empty. New apps take the first free cell. home.conf keeps "-" for an
+    empty cell.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 13:30:00 +0000
+
+wild-shell (0.3.26) trixie; urgency=medium
+
+  * Fingerprint as the PIN entry board has it: on the lock face, a button
+    over the sensor with a ring breathing out of it; the PIN screen is its
+    own place, so the pad no longer rises to clear the sensor, and a small
+    mark between Emergency call and Back says the finger still works.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 13:00:00 +0000
+
+wild-shell (0.3.25) trixie; urgency=medium
+
+  * The Wild set on home: live clock, map and music icons, unread badges
+    on Messages and Mail, Tinted from the accent. The PIN pad as the
+    updated PIN entry board: an accent Enter key, delete on the left,
+    Emergency call and Back below, the PIN sent with Enter (auto-confirm
+    is now an option, off), and "Swipe up for PIN" with a moving chevron.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:40:00 +0000
+
+wild-shell (0.3.24) trixie; urgency=medium
+
+  * Theme foundations from the build brief: the accent picked in Wallpaper
+    and style, surfaces tinted by it, no drop shadows (SoftShadow is gone),
+    flat accent fills, plain white slider fills, 0.94 press scale on buttons
+    and tiles, and text sizes on the Phone scale.
+  * Logs which window it holds and when it lets go (wild.shell.live), the
+    first place to look when an app stops taking touches.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 12:00:00 +0000
+
+wild-shell (0.3.23) trixie; urgency=medium
+
+  * An app can stay portrait, as with Android's screenOrientation:
+    X-WildOS-Orientation=portrait in its desktop file keeps the screen
+    upright while it is in front, whatever the Rotate tile says.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:00:00 +0000
+
+wild-shell (0.3.22) trixie; urgency=medium
+
+  * Haptics as a OnePlus 6T: only the back arrow arming and long presses
+    pulse. Swiping home, recent apps, the quick switch, the shade, All apps
+    and swiping a recent app or notification away no longer buzz.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 25 Nov 2026 11:30:00 +0000
+
+wild-shell (0.3.21) trixie; urgency=medium
+
+  * Recent apps goes home once its last app is closed, as on Android, and
+    a tap on empty space beside or between the cards goes home too: the
+    card list spans the screen and took every press for its flick, so the
+    background's tap only ever worked above the cards.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:30:00 +0000
+
+wild-shell (0.3.20) trixie; urgency=medium
+
+  * One picture from the PIN to home. Plymouth is only deactivated before
+    the session (drop-ins for plymouth-quit and plymouth-quit-wait), so its
+    last frame stays on the panel while the compositor and the shell start;
+    wild-boot-handover.service ends it with --retain-splash once the
+    shell's start-up window is on screen. It used to quit first, and the
+    panel went black until the shell drew.
+  * The session start-up tells the compositor where the boot splash's last
+    frame is (WILD_COMPOSITOR_BOOT_IMAGE_DIR), so wild-compositor starts on
+    it rather than on black.
+  * Start unlocked after the disk PIN only on a token root made
+    (/run/wildos/start-unlocked, owned by root in a directory only root
+    can write to). The shell no longer deletes it; the boot hand-over
+    does, once the first shell is up, so a shell that restarts starts
+    locked. The old token was the user's, which any program running as
+    the user could create. The boot PIN still counts as the PIN typed for
+    fingerprint unlock.
+  * With reduced motion the start-up window shows its first frame, the
+    one the boot splash ended on, and then goes, rather than never being
+    drawn.
+
+  * Plymouth quits with its last frame kept (--retain-splash) before the
+    session starts. Only deactivated, it kept the console's VT, greetd's
+    switch to its own VT waited forever and the session never started.
+    plymouth-quit-wait keeps its own command.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 22:00:00 +0000
+
+wild-shell (0.3.19) trixie; urgency=medium
+
+  * All apps comes up under the finger from a swipe up anywhere on home,
+    1:1, and on release opens or drops back by distance and speed. It
+    opened only once the finger was off, on a fixed animation. Pulled
+    down from the top of its list or by its header it comes down with the
+    finger too, and closing it slides it away instead of cutting it.
+  * Swipe up and pause for Recent apps: the pause is checked on a clock of
+    its own, so a finger that stops dead and sends no more events still
+    gets there. The speed its last events left behind kept it from ever
+    counting as still. Still means under 175pt/s, Android's 0.2 dp/ms.
+  * The swipe up decides as Android does, measured on a OnePlus 6T: faster
+    than 310pt/s at release is home, slower and past 110pt is Recent apps
+    (no pause needed), slower and shorter puts the app back. A slow long
+    swipe used to go home.
+  * Back is by distance alone, at Android's 46pt (52 dp measured); a quick
+    flick along the edge no longer counts.
+  * Gesture endings carry the finger's speed: the window is thrown on
+    springs from the speed it had (LiveWindow.throwTo) for home, back to
+    the app and the quick switch. A fixed-time curve started each one from
+    a standstill, so the window paused at every release and set off
+    again. The window carried into Recent apps settles in 340 ms,
+    Android's pace, not the 560 ms of designed moves.
+  * Recent apps as on Android (checked on a OnePlus 6T): older apps lie to
+    the left, the same way as the quick switch along the home bar, and a
+    card pulled down opens its app as a tap does.
+  * The Wi-Fi icon comes back after a sleep: the driver reload gives
+    NetworkManager a new device path, and the shell kept the dead one.
+  * Every release speed (home bar, Back, quick switch) is measured up to
+    the moment of release: a finger that stopped before letting go is no
+    longer taken for a fling.
+  * Recent apps take the app window from wherever the swipe has it, or
+    from full screen, and carry it into its card. It was handed back
+    full screen for a few frames first and then jumped into the card.
+  * The home bar gives the screen back to the app however a swipe ends.
+  * Back: the window settles back in 250 ms, not 560; while the shell
+    holds it the app takes no touches and no new edge swipe can start.
+    A swipe that never had its end no longer leaves the window held, and
+    Back no longer takes the window from the launch card mid growth.
+  * Quick settings: press and hold opens a tile's page after 380 ms, not
+    Qt's desktop 800 ms. With Settings not yet running the launch card
+    grows from the tile while it starts; a running Settings is handed the
+    page over D-Bus instead of starting a second process to pass it on.
+    App info goes the same way.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 21:30:00 +0000
+
+wild-shell (0.3.18) trixie; urgency=medium
+
+  * Fingerprint unlock on the lock screen, through fprintd's D-Bus API
+    (Claim, VerifyStart, VerifyStatus; stopped at once when the PIN wins
+    or the screen goes dark). Offered only once the PIN has been typed
+    since start, never after Lockdown, after 5 fingers that did not match,
+    while the sensor has locked itself, or 48 hours after the PIN was last
+    typed. A match ripples out from the sensor and unlocks with H6; a
+    finger that does not match shakes the sensor's mark with H7.
+  * The sensor's mark sits where the panel's sensor is (the bridge's
+    state.json), on the lock face (Show the sensor) and on the PIN pad;
+    the pad and the lock face's cards keep clear of it.
+  * A touch that starts on the sensor while a capture is armed, and for
+    500 ms after, reaches nothing in home, the lock screen or the panels:
+    no long press, drag or tap.
+  * The on-screen keyboard over the sensor keeps the bridge's inhibit file
+    fresh, so key taps there are not fingerprint attempts.
+  * After a PIN unlock the sensor's lockout is cleared (RESETLOCKOUT,
+    through a helper that checks the PIN again).
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 13:30:00 +0000
+
+wild-shell (0.3.17) trixie; urgency=medium
+
+  * Tap to wake reaches the Pixel 6 touch driver: the setting is written
+    to the fts driver's tap_to_wake file, not a placeholder path.
+  * The screen timeout as the behaviour spec has it: the dim comes 5 s
+    before (3 s for 15 s and the lock screen) and takes the backlight to
+    30% of its level over 400 ms, back in 150 ms; the touch that undims
+    reaches no app; the screen fades to black over 250 ms, never a cut,
+    and comes back from black with the wallpaper settling from 1.04.
+  * Lock after the screen turns off (power/lockAfter, 5 s by default):
+    waking within it needs no PIN. Never after 48 hours without the PIN.
+    The power key still locks at once unless power/powerKeyLocks is off.
+  * The PIN pad's 15 s come before the lock screen's 10 s, so the screen
+    no longer went dark under a pad that was still up.
+  * The camera in front and a call keep the screen on.
+  * PIN pad: a PIN of 6 or more digits checks itself (lock/autoConfirm);
+    a shorter one, or with that off, gets an OK key bottom left once 4
+    digits are in. A 4 or 5 digit PIN could not be typed by touch before.
+  * A notification lights the lock screen for 8 s
+    (power/wakeForNotifications).
+  * Tap to wake (power/tapToWake, on by default): KEY_WAKEUP from a touch
+    controller scanning with the panel off turns the screen on to the
+    lock screen; the tap reaches nothing. The setting is passed to the
+    kernel's driver once it gives a control file.
+  * The keys per state: with the screen off, volume only changes media
+    that is playing and the screen stays off; a held volume key repeats
+    every 80 ms after 400 ms with a tick on each step; the power key
+    closes the power menu, where the volume keys do nothing; a ringing
+    call is silenced by either key and declined by a second power press;
+    the camera in front takes a volume key as its shutter.
+  * The volume bar hides 2 s after the last press, its panel after 5 s
+    without a touch.
+  * Power menu: hold Restart for safe mode, where apps from the Store
+    stay off until the next restart; Require PIN to power off
+    (power/pinToPowerOff) asks for the PIN, counted with the lock
+    screen's wrong attempts, before Power off and Restart while locked.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 13:10:00 +0000
+
+wild-shell (0.3.16) trixie; urgency=medium
+
+  * The status bar over apps sits where it does on home and every board,
+    not 10 units higher.
+  * The lock screen's status bar stays put over the PIN pad, as on the PIN
+    entry board, instead of lifting away with the clock.
+  * The power menu keeps the status bar over its dim (Power menu board).
+  * The clock keeps its minute with the screen off: the panel comes back
+    on with the last frame drawn, so the lock screen first showed the time
+    it went dark.
+  * The volume bar over the PIN pad is the board's: the same slim bar on
+    the right with a close button under it, not a strip across the top.
+  * The PIN pad's grid is the board's: keys 44 in from each side, rows
+    76 high 14 apart, dots 18 apart. It was wider, and the volume bar
+    over it touched the right-hand keys.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 09:20:00 +0000
+
+wild-shell (0.3.15) trixie; urgency=medium
+
+  * Status bar to the Status bar board (GrapheneOS layout): notification
+    icons and a dot for more; the camera or microphone chip and dot; do not
+    disturb, vibrate or silent, Bluetooth while connected, VPN, hotspot,
+    location in use, sensors off and airplane, at most four; the Wi-Fi fan
+    with the no internet mark, mobile bars where there is a modem, and the
+    battery shape.
+  * System reports the Wi-Fi signal, connectivity, VPN, connected Bluetooth
+    devices, location in use (GeoClue) and camera or microphone in use.
+  * Haptics may start feedbackd.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 23:10:00 +0000
+
+wild-shell (0.3.14) trixie; urgency=medium
+
+  * Unlocking no longer jumps: home starts coming up as the lock begins to
+    fade, and only the icons scale, not the wallpaper.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:50:00 +0000
+
+wild-shell (0.3.13) trixie; urgency=medium
+
+  * Recent apps: a short swipe or a flick up closes an app (72 pt or
+    350 pt/s, as on Android), and the card flies off at the finger's speed.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:30:00 +0000
+
+wild-shell (0.3.12) trixie; urgency=medium
+
+  * Holding any quick settings tile opens its page in Settings.
+  * A tapped tile shows its new state at once and holds it until the system
+    reports it, instead of waiting a second or two for Wi-Fi or Bluetooth.
+  * The Wi-Fi device is the managed one, not Broadcom's Wi-Fi Aware interface.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:10:00 +0000
+
+wild-shell (0.3.11) trixie; urgency=medium
+
+  * Power menu redesigned (Power menu board): four tiles over the blurred
+    wallpaper, slide to power off or restart, Lockdown (locks with
+    notifications hidden until the PIN), Emergency.
+  * Volume bar (Volume bar board): a slim level by the keys with the
+    percentage riding it, and a panel with media volume and the ringer.
+  * PIN entry (PIN entry board): the keypad over the blurred wallpaper, glass
+    keys that flash and ring when hit, Emergency and Cancel.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 21:45:00 +0000
+
+wild-shell (0.3.10) trixie; urgency=medium
+
+  * Swipe up and pause opens recent apps as on Android: the pause is told
+    by the finger's speed, not by the absence of touch events, which a
+    finger held on glass never stops sending.
+  * Gestures commit as readily as Android's: home at 12% of the screen or a
+    350 pt/s flick, the pull-down at 56 pt, back at 64 pt.
+  * A wrong PIN answers at once (pam_unix nodelay); the lock screen's own
+    wait after five wrong PINs slows guessing instead.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 21:20:00 +0000
+
+wild-shell (0.3.9) trixie; urgency=medium
+
+  * Motion system (polish doc M1 to M3, A7): Motion tokens, six springs
+    after Material 3 Expressive, and Spring, solved exactly per frame,
+    retargetable mid-flight, carrying a swipe's speed. PressScale for
+    touch-down feedback.
+  * Haptics: the seven named events (H1 to H7) in a feedbackd theme that
+    inherits the phone's own; threshold crossings pulse lighter coming back.
+  * Lock screen and PIN (L1 to L8): dots pop in and shrink out, keys light
+    on touch and fade, holding delete clears, iOS shake and a 30 second
+    wait after five wrong PINs, accent flash and zoom out on unlock with
+    home coming up to meet it, the lift follows the finger with the PIN
+    pad rising from below. Hide key presses (style lock/hideKeyPresses).
+  * Touch-down feedback on buttons, app icons (shrink and darken) and
+    tiles (corner morph, toggle haptic); sliders grow while held, bounce
+    back from their ends on a spring, and pulse at the ends.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 20:30:00 +0000
+
+wild-shell (0.3.8) trixie; urgency=medium
+
+  * One PIN: the session that follows a disk unlock starts unlocked
+    (System.startUnlocked, a one-time token from wildos-pin-sync).
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 20:15:00 +0000
+
+wild-shell (0.3.7) trixie; urgency=medium
+
+  * Over the lock screen: the app is brought to the front before the lock
+    is hidden, and an emergency dialer left open behind an unlocked phone
+    no longer takes over the lock when the phone wakes (QA Q1).
+  * Back: if the window's settle animation is stopped part way, the window
+    is still handed back to the compositor, so the app keeps taking touches
+    (QA Q2).
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 22 Nov 2026 13:12:11 +0000
+
+wild-shell (0.3.6) trixie; urgency=medium
+
+  * Apps keep the screen on through the portal (Inhibit) or
+    org.freedesktop.ScreenSaver; while they do, suspend waits and
+    wildos-perfd keeps them running in the background.
+  * The permission prompt finds Store apps' icons when it is given a
+    scope name or a .desktop id.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:00:00 +0000
+
+wild-shell (0.3.5) trixie; urgency=medium
+
+  * Recent apps end an app that is still open 2 s after the user closed it
+    (a flick, Close or Close all), by stopping its scope.
+  * Newly installed apps go on home by themselves (home/addNewApps) with a
+    "new" dot until opened, and come off it when uninstalled.
+  * The home bar takes a swipe anywhere in the bottom 32pt, the full width,
+    and a slow, steady swipe goes home; emulator images go home with Super.
+  * A running app comes forward when launched again, whatever it calls its
+    window; an updated app's icon is read again.
+  * VPN permission prompt; the lock screen camera opens the secure camera.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:30:00 +0000
+
+wild-shell (0.3.4) trixie; urgency=medium
+
+  * The shell opens the login keyring itself after each PIN unlock (made
+    on the first, on the bus at once) and turns down every gnome-keyring
+    prompt; pam_gnome_keyring is out of the wild-shell stack again.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:30:00 +0000
+
+wild-shell (0.3.3) trixie; urgency=medium
+
+  * The lock screen PIN opens the login keyring (pam_gnome_keyring).
+  * notifications.conf: blocked apps, a 24 hour history, priority
+    conversations first and through Do not disturb; Do not disturb call
+    exceptions decide whether a ringing call lights the screen.
+  * Camera shortcuts open the default camera app; the screenshot
+    thumbnail window is only mapped while it shows.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 22:00:00 +0000
+
+wild-shell (0.3.2) trixie; urgency=medium
+
+  * A call shows over the lock screen: only a Phone window titled "Call" or
+    "Emergency call", and the lock returns when the call ends. A secure
+    camera that maps too late or after an unlock is closed.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:30:00 +0000
+
+wild-shell (0.3.1) trixie; urgency=medium
+
+  * Double-tap with the screen off wakes it (power/doubleTapWake), and the
+    shell says where that works in $XDG_RUNTIME_DIR/wildos/shell-capabilities.
+  * Screenshots carry no pHYs chunk; snoozed notifications come back when
+    the screen comes on after their time.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wild-shell (0.3.0) trixie; urgency=medium
+
+  * Android gestures: Back from the side edges with the arrow pill and
+    predictive back (wild-compositor), quick switch along the home bar,
+    pull down anywhere on home, a two-finger pull for the full controls,
+    double-tap empty home or lock screen to turn the screen off, the
+    rotate button, and App info and Close on a recent app card.
+  * Haptic ticks at every gesture threshold.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:00:00 +0000
+
+wild-shell (0.2.2) trixie; urgency=medium
+
+  * Buttons as on Android: hold power for the power menu, press twice for
+    the camera (over the lock screen when locked), power and volume down
+    for a screenshot.
+  * Haptics for gestures through feedbackd (Haptics: tick, threshold,
+    confirm).
+  * Notifications: swipe to dismiss, part way for Snooze and Settings,
+    drag down and up to expand and collapse, hold for their settings.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 20:00:00 +0000
+
+wild-shell (0.2.1) trixie; urgency=medium
+
+  * The pull-down's Settings button opens Settings the way its icon does.
+  * Done in Edit controls goes back to the opened pull-down.
+  * Emulator images (WILD_WAKE_ON_INPUT=1) wake the screen on any input.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 19:00:00 +0000
+
+wild-shell (0.2.0) trixie; urgency=medium
+
+  * Board v2 and v3: lock, home, all apps, the one pull-down with tiles you
+    arrange, live windows on wild-compositor, icons from Wild.Ui.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 18:00:00 +0000
+
+wild-shell (0.1.0) trixie; urgency=medium
+
+  * First version: lock, home, all apps, quick controls, notifications,
+    recent apps and gestures.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 20 Nov 2026 18:00:00 +0000

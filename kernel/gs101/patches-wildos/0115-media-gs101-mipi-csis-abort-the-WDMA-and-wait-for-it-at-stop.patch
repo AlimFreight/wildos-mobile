@@ -1,0 +1,79 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: gs101-mipi-csis: abort the WDMA and wait for it at stop
+
+Stop cleared DMA_ENABLE and handed the buffers back to vb2 straight
+away. Clearing DMA_ENABLE only keeps the WDMA from starting another
+frame: a frame it is writing goes on, and with the GN1 overflowing (a
+full FIFO, the link still sending) it went on into buffers already
+freed. The phone reset twice within minutes of such streams on
+2026-12-02, with nothing in the logs.
+
+Stop now sets the context's DMA_ABORT_REQ and waits up to 50 ms for the
+channel's ACTIVE_ENABLE to drop before anything is returned; if it never
+does, the WDMA common block is reset so it cannot write again.
+---
+--- a/drivers/media/platform/samsung/gs101-mipi-csis.c
++++ b/drivers/media/platform/samsung/gs101-mipi-csis.c
+@@ -20,6 +20,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+@@ -1113,6 +1114,46 @@
+ 	}
+ }
+ 
++/*
++ * Clearing DMA_ENABLE only keeps the WDMA from starting another frame; a
++ * frame it is writing goes on. With the GN1 overflowing (a full FIFO, the
++ * link still sending) that write went on after stop had handed the buffers
++ * back to vb2 and they were freed, and the phone reset with nothing in the
++ * logs (2026-12-02, twice). Abort the context's DMA and wait for the
++ * channel to report it stopped before anything is returned; if it never
++ * does, reset the WDMA so it cannot write again.
++ */
++static void gs101_csis_hw_dma_abort(struct gs101_csis *csis)
++{
++	void __iomem *ctx = gs101_csis_ctx(csis);
++	void __iomem *ctl = ctx + GS101_CSIS_DMA_CTL_OFFSET;
++	u32 active;
++	int ret;
++
++	is_hw_set_field(ctl, &csi_dmax_regs[CSIS_DMAX_R_CMN_CTRL],
++			&csi_dmax_fields[CSIS_DMAX_F_DMA_ABORT_REQ], 1);
++	ret = read_poll_timeout(is_hw_get_field, active, !active, 100, 50000,
++				false, ctx,
++				&csi_dmax_chx_regs[CSIS_DMAX_CHX_R_ACT_CTRL],
++				&csi_dmax_chx_fields[CSIS_DMAX_CHX_F_ACTIVE_ENABLE]);
++	is_hw_set_field(ctl, &csi_dmax_regs[CSIS_DMAX_R_CMN_CTRL],
++			&csi_dmax_fields[CSIS_DMAX_F_DMA_ABORT_REQ], 0);
++	if (!ret) {
++		dev_dbg(csis->dev, "WDMA aborted: ACT_CTRL=0x%08x\n",
++			is_hw_get_reg(ctx, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_ACT_CTRL]));
++		return;
++	}
++	dev_warn(csis->dev, "WDMA still active 50 ms after abort (ACT_CTRL=0x%08x), resetting it\n",
++		 is_hw_get_reg(ctx, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_ACT_CTRL]));
++	if (csis->dma) {
++		is_hw_set_field(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_DMA_CTRL],
++				&csi_cmn_dma_fields[CSIS_CMN_DMA_F_SW_RESET], 1);
++		udelay(10);
++		is_hw_set_field(csis->dma, &csi_cmn_dma_regs[CSIS_CMN_DMA_R_CSIS_CMN_DMA_CTRL],
++				&csi_cmn_dma_fields[CSIS_CMN_DMA_F_SW_RESET], 0);
++	}
++}
++
+ static void gs101_csis_hw_stop(struct gs101_csis *csis)
+ {
+ 	void __iomem *link = csis->link;
+@@ -1160,6 +1201,7 @@
+ 			&csi_fields[CSIS_F_ENABLE_CLK], 0);
+ 	is_hw_set_field(vc0, &csi_dmax_chx_regs[CSIS_DMAX_CHX_R_CTRL],
+ 			&csi_dmax_chx_fields[CSIS_DMAX_CHX_F_DMA_ENABLE], 0);
++	gs101_csis_hw_dma_abort(csis);
+ 	is_hw_set_reg(ctl, &csi_dmax_regs[CSIS_DMAX_R_INT_ENABLE], 0);
+ }
+ 

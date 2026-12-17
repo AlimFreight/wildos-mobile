@@ -1,0 +1,174 @@
+wildos-mobile-base (0.2.18) trixie; urgency=medium
+
+  * Mobile data is there from the start: a "Mobile data" profile with the
+    APN found from the SIM and roaming off, so a new phone with a SIM gets
+    data without opening Settings first.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 13:40:00 +0000
+
+wildos-mobile-base (0.2.17) trixie; urgency=medium
+
+  * Colour emoji follow Albert Sans, the system font now, instead of Inter.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 09 Dec 2026 16:30:00 +0000
+
+wildos-mobile-base (0.2.16) trixie; urgency=medium
+
+  * wild-privacy-guard: camera and microphone access are on until the
+    person turns them off, as on Android; a new phone started with the
+    cameras hidden and every microphone muted.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 21:10:00 +0000
+
+wildos-mobile-base (0.2.15) trixie; urgency=medium
+
+  * The camera guard really stops spinning: the settings watcher returned
+    on the answers to watches it had removed itself, so a caller that
+    re-arms on every pass still looped. It now waits until something it
+    watches changes or its timeout passes (tests/watch-wait.py).
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 10:20:00 +0000
+
+wildos-mobile-base (0.2.14) trixie; urgency=medium
+
+  * The camera guard no longer spins a whole core: every watch it
+    removed came back as IN_IGNORED, which the settings watcher took for
+    a change, and the guard re-armed on every pass. The phone ran at
+    up to 100 C on one probe with the screen off.
+
+ -- Wild OS <dev@wildos.invalid>  Sun, 29 Nov 2026 08:10:00 +0000
+
+wildos-mobile-base (0.2.13) trixie; urgency=medium
+
+  * The pull-down's Camera switch holds for every app: capture nodes are
+    root's alone (no uaccess, no video group) until wild-privacy-guard
+    hands them to the phone's user with the switch on. Switching off takes
+    them back and stops an app still holding one after 3 s.
+  * The Microphone switch holds for every app: WirePlumber mutes every
+    capture source while it is off (scripts/wildos/privacy.lua), and mutes
+    it again if an app unmutes it. Apps record silence, as on Android.
+  * Battery Saver saves power: power-profiles-daemon is in, and its
+    power-saver profile caps every CPU cluster but the smallest at 60% of
+    its top speed and slows dirty page writeback (wildos-power-profile).
+  * wild-power-saver: Battery Saver's schedule as a user service, from
+    power/saverAt and power/saverOffWhenCharged (battery/ before those).
+  * 32 locales generated (about 43 MB) for Settings' languages; locale1
+    and power profile changes need no password.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 15:45:00 +0000
+
+wildos-mobile-base (0.2.12) trixie; urgency=medium
+
+  * GeoClue takes the shell as its agent.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 13:56:25 +0000
+
+wildos-mobile-base (0.2.11) trixie; urgency=medium
+
+  * Firewall: drop-in rules for forwarding (/etc/wildos/firewall.d/forward),
+    and rules a system extension brings in /usr/lib/wildos/firewall.d,
+    for the Android apps container.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 17:15:35 +0000
+
+wildos-mobile-base (0.2.10) trixie; urgency=medium
+
+  * wild-bugreport: one tarball with both boots' journals, pstore, crash
+    stacks, packages and system state, kept on the phone.
+  * Cores up to 1 GB are kept whole (a browser's passed 256 MB), 500 MB in all.
+  * Crashes leave a whole core: the core size limit is lifted for services
+    and the session (Debian's 0 truncated every one).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 27 Nov 2026 08:24:45 +0000
+
+wildos-mobile-base (0.2.9) trixie; urgency=medium
+
+  * Emoji in colour wherever text is in Inter: Noto Color Emoji is its
+    first fallback in fontconfig, ahead of DejaVu's black ones.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 18:15:07 +0000
+
+wildos-mobile-base (0.2.8) trixie; urgency=medium
+
+  * Private DNS is Automatic by default (opportunistic DNS over TLS), and
+    the firewall pulls in rules Settings adds from
+    /etc/wildos/firewall.d/input.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 26 Nov 2026 14:04:04 +0000
+
+wildos-mobile-base (0.2.7) trixie; urgency=medium
+
+  * Login sessions get 3 s to stop (a drop-in for every session-N.scope):
+    at power off gnome-session waited for the user's service manager,
+    which was stopping at the same moment, and held every shutdown for the
+    full 10 s.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 20:40:00 +0000
+
+wildos-mobile-base (0.2.6) trixie; urgency=medium
+
+  * Services and the user session get 10 s to stop, not systemd's 90 s
+    (system.conf.d and user.conf.d): on the Pixel 6 a power off or restart
+    waited the full 90 s twice over, for the GNOME session process and the
+    USB log pump.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 12:15:00 +0000
+
+wildos-mobile-base (0.2.5) trixie; urgency=medium
+
+  * logind leaves the power key to the shell (logind.conf.d/50-wildos.conf).
+    Pressing power and volume down for a screenshot switched the Pixel 6
+    off while the shell was restarting, because logind's default for a
+    short press with no inhibitor held is to power off.
+
+ -- Wild OS <dev@wildos.invalid>  Tue, 24 Nov 2026 09:00:00 +0000
+
+wildos-mobile-base (0.2.4) trixie; urgency=medium
+
+  * polkit: the person at the phone may join and save Wi-Fi networks, use
+    the Wild OS helpers, power off, restart and set the time without an
+    administrator password (49-wildos-apps.rules). Joining Wi-Fi from
+    Settings failed with "Insufficient privileges".
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 23 Nov 2026 22:40:00 +0000
+
+wildos-mobile-base (0.2.3) trixie; urgency=medium
+
+  * GeoClue's static source off: a fixed position belongs only in emulator
+    images (wild-dev-location, D105).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 23:30:00 +0000
+
+wildos-mobile-base (0.2.2) trixie; urgency=medium
+
+  * Always-on VPN and "Block connections without VPN" (D88): vpn-lockdown
+    keeps its own nftables table beside the base firewall, run by
+    NetworkManager's dispatcher, a path unit the app runtime pokes, and at
+    boot before the network. A tunnel without IPv6 keeps IPv6 off the
+    other interfaces.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 21:00:00 +0000
+
+wildos-mobile-base (0.2.1) trixie; urgency=medium
+
+  * The phone names itself Wild OS Mobile (os-release), with Debian's
+    copy kept under a diversion.
+  * Apps never draw their own title bars (environment.d).
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 17:30:00 +0000
+
+wildos-mobile-base (0.2.0) trixie; urgency=medium
+
+  * Kicksecure, hardened_malloc preloading, USBGuard and wildos-usb-lock
+    leave the image until Wild OS has its own hardening layer (D46).
+  * No LLMNR or multicast DNS, no Recommends on upgrade, local crash
+    reports with size caps.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 21 Nov 2026 13:00:00 +0000
+
+wildos-mobile-base (0.1.0) trixie; urgency=medium
+
+  * First version: firewall, USB lock, MAC randomisation, hardened_malloc,
+    Kicksecure hardening, no telemetry.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 20 Nov 2026 16:00:00 +0000

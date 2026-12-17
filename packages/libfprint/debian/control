@@ -1,0 +1,29 @@
+Source: libfprint
+Priority: optional
+Section: libs
+Maintainer: Wild OS <dev@wildos.invalid>
+XSBC-Original-Maintainer: FingerForce Team <fingerforce-devel@lists.alioth.debian.org>
+Build-Depends: debhelper-compat (= 13),
+               libglib2.0-dev,
+               libgudev-1.0-dev,
+               libgusb-dev,
+               libpixman-1-dev,
+               libssl-dev,
+               meson,
+               systemd-dev
+Standards-Version: 4.7.0
+Homepage: https://www.freedesktop.org/wiki/Software/fprint/libfprint
+
+Package: libfprint-2-2
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Pre-Depends: ${misc:Pre-Depends}
+Description: async fingerprint library of fprint project, shared libraries
+ The fprint project aims to support for consumer fingerprint reader devices.
+ .
+ This is Debian's libfprint 1.94.9 with one more driver, omamobile_udfps,
+ for phones' under-display sensors reached through the phone vendor's HAL
+ (wildos-fingerprint). The driver appears only when fprintd's environment
+ names the HAL bridge's socket; everything else is Debian's.
+ .
+ This package provides shared libraries.

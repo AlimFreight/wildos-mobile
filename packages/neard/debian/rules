@@ -1,0 +1,29 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@ --sourcedirectory=src
+
+# The source is fetched fresh for every build (upstream.conf) and has no
+# configure script, so the patches go on and autoreconf runs here; the stamp
+# keeps a second configure from applying them twice.
+override_dh_autoreconf:
+
+override_dh_auto_configure:
+	[ -e src/.wildos-patched ] || { \
+		sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+			patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+		done && touch src/.wildos-patched; }
+	cd src && mkdir -p m4 && autoreconf -fi
+	dh_auto_configure -- \
+	--enable-debug \
+	--enable-tools \
+	--enable-ese \
+	--with-systemdsystemunitdir=/usr/lib/systemd/system
+
+# The unit tests are target code, so they only run on a native build.
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	$(MAKE) -C src check
+endif

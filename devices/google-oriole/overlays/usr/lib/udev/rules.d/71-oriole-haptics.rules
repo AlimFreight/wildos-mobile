@@ -1,0 +1,7 @@
+# The CS40L25A haptics amp (cs40l2x driver) as feedbackd's vibra device.
+# feedbackd only takes input devices marked FEEDBACKD_TYPE=vibra, and runs in
+# the user's session, so the seat user gets the event node (uaccess, which
+# 73-seat-late.rules acts on, hence 71-). Once the device is there the
+# phone's factory calibration goes in. After pixel6-mainline-nura (MIT).
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT}=="1", SUBSYSTEMS=="input", ATTRS{name}=="cs40l25_input", TAG+="uaccess", ENV{FEEDBACKD_TYPE}="vibra"
+ACTION=="add", SUBSYSTEM=="input", KERNEL=="input*", ATTR{name}=="cs40l25_input", TAG+="systemd", ENV{SYSTEMD_WANTS}+="oriole-haptics-cal.service"

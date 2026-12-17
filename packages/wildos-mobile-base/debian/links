@@ -1,0 +1,2 @@
+usr/lib/wildos-mobile/vpn-lockdown usr/lib/NetworkManager/dispatcher.d/50-wildos-vpn-lockdown
+usr/share/fontconfig/conf.avail/50-wildos-emoji.conf etc/fonts/conf.d/50-wildos-emoji.conf

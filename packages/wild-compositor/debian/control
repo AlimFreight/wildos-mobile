@@ -1,0 +1,55 @@
+Source: wild-compositor
+Section: x11
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends:
+ debhelper-compat (= 13),
+ gsettings-desktop-schemas,
+ libegl-dev,
+ libgles-dev,
+ libglib2.0-dev,
+ libgbm-dev,
+ libgmobile-dev,
+ libgnome-desktop-3-dev,
+ libinput-dev,
+ libpixman-1-dev,
+ libwayland-dev,
+ libwlroots-0.18-dev,
+ libxcb1-dev,
+ libxkbcommon-dev,
+ meson (>= 0.54.0),
+ pkgconf,
+ wayland-protocols,
+Standards-Version: 4.7.0
+Homepage: https://gitlab.gnome.org/World/Phosh/phoc/
+Rules-Requires-Root: no
+
+Package: wild-compositor
+Architecture: any
+Depends:
+ gsettings-desktop-schemas,
+ mutter-common,
+ phoc (>= 0.46.0~),
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ xwayland,
+Description: Wild OS Wayland compositor
+ Wild OS's compositor for phones: Phoc 0.46 with a private protocol that lets
+ the shell move, scale, crop, fade and round live app windows in the same
+ frame as its own drawing, for gestures that track the finger.
+ .
+ It reads Phoc's settings (sm.puri.phoc) and phoc.ini, so it depends on phoc
+ for the settings schema until it replaces it outright.
+
+Package: wild-compositor-demos
+Architecture: any
+Build-Profiles: <pkg.wild-compositor.demos>
+Depends:
+ wild-compositor (= ${binary:Version}),
+ ${misc:Depends},
+ ${shlibs:Depends},
+Description: Test clients for the Wild OS compositor
+ wild-surface-demo swipes the live app window home from the bottom edge
+ through wild-surface-control-v1, and wild-scanout-test shows a fullscreen
+ window for checking direct scanout. Not for the image.

@@ -1,0 +1,30 @@
+#!/bin/sh
+# The Pixel's Wild OS partitions (wboot_a/b, system_a/b, wild-data) are a
+# GPT of 4096-byte sectors inside the userdata partition, where U-Boot can
+# read the boot files (devices/google-oriole/device.conf). The kernel does
+# not look for a partition table inside a partition, so a loop device over
+# userdata, with the same sector size and partition scanning, presents
+# them; udev then names them in /dev/disk/by-partlabel as usual.
+# After udev (devices named) and the development USB console (so a failure
+# here can still be looked into from the PC).
+PREREQ="udev wildos-usb-console"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /scripts/functions
+
+userdata=""
+i=0
+while [ -z "$userdata" ] && [ $i -lt 100 ]; do
+    for p in /sys/class/block/*; do
+        grep -q '^PARTNAME=userdata$' "$p/uevent" 2>/dev/null && userdata=/dev/${p##*/}
+    done
+    [ -n "$userdata" ] || sleep 0.1
+    i=$((i + 1))
+done
+[ -n "$userdata" ] || panic "No userdata partition"
+
+/usr/sbin/losetup.util-linux --find --sector-size 4096 --partscan "$userdata" ||
+    panic "Could not map the Wild OS partitions inside userdata"

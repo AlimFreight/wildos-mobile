@@ -1,0 +1,77 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] watchdog: s3c2410: optionally keep counting through suspend
+
+The driver stops the watchdog in suspend, so a suspend that never comes
+back leaves the phone dead until someone holds the power key, and on the
+Pixel 6 nothing of it survives the reset to read. With suspend_margin set
+(seconds) and the watchdog running, it now keeps counting through suspend
+with that timeout instead: a sleep that wakes resets the count, a hung one
+resets the phone. Resume puts the normal heartbeat, its timeout and count back. 0 (the default)
+keeps the old behaviour.
+---
+--- a/drivers/watchdog/s3c2410_wdt.c
++++ b/drivers/watchdog/s3c2410_wdt.c
+@@ -153,6 +153,16 @@
+ module_param(nowayout,   bool, 0);
+ module_param(soft_noboot, int, 0);
+ 
++/*
++ * Wild OS: seconds the watchdog keeps counting while the system is
++ * suspended, so a suspend that never comes back resets the phone instead of
++ * leaving it dead until someone holds the power key. 0 stops it in suspend
++ * as before. Only while the watchdog is running (someone has it open).
++ */
++static unsigned int suspend_margin;
++module_param(suspend_margin, uint, 0644);
++MODULE_PARM_DESC(suspend_margin, "Seconds the running watchdog keeps counting in suspend (0: stop it)");
++
+ MODULE_PARM_DESC(tmr_margin, "Watchdog tmr_margin in seconds. (default="
+ 		__MODULE_STRING(S3C2410_WATCHDOG_DEFAULT_TIME) ")");
+ MODULE_PARM_DESC(tmr_atboot,
+@@ -201,6 +211,8 @@
+ 	spinlock_t		lock;
+ 	unsigned long		wtcon_save;
+ 	unsigned long		wtdat_save;
++	unsigned int		timeout_save;
++	unsigned int		count_save;
+ 	struct watchdog_device	wdt_device;
+ 	struct notifier_block	freq_transition;
+ 	const struct s3c2410_wdt_variant *drv_data;
+@@ -894,6 +906,20 @@
+ 	wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
+ 	wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
+ 
++	if (suspend_margin && watchdog_active(&wdt->wdt_device)) {
++		/* set_heartbeat overwrites both; resume puts them back. */
++		wdt->timeout_save = wdt->wdt_device.timeout;
++		wdt->count_save = wdt->count;
++		ret = s3c2410wdt_set_heartbeat(&wdt->wdt_device,
++				min(suspend_margin, wdt->wdt_device.max_timeout));
++		if (!ret) {
++			s3c2410wdt_keepalive(&wdt->wdt_device);
++			dev_info(dev, "watchdog left running for %u s in suspend\n",
++				 min(suspend_margin, wdt->wdt_device.max_timeout));
++			return 0;
++		}
++	}
++
+ 	ret = s3c2410wdt_enable(wdt, false);
+ 	if (ret < 0)
+ 		return ret;
+@@ -918,6 +944,16 @@
+ 	if (ret < 0)
+ 		return ret;
+ 
++	/*
++	 * The registers restored above hold the normal heartbeat again; the
++	 * timeout and count the suspend margin overwrote come back here.
++	 */
++	if (wdt->timeout_save) {
++		wdt->wdt_device.timeout = wdt->timeout_save;
++		wdt->count = wdt->count_save;
++		wdt->timeout_save = 0;
++	}
++
+ 	dev_info(dev, "watchdog %sabled\n",
+ 		(wdt->wtcon_save & S3C2410_WTCON_ENABLE) ? "en" : "dis");
+ 

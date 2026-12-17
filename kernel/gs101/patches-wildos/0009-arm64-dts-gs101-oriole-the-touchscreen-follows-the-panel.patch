@@ -1,0 +1,30 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-oriole: the touchscreen follows the panel
+
+Links the touchscreen to the panel, so the fts_spi driver (0008) sleeps
+or waits for a tap whenever the panel is off.
+---
+diff -u a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts	2026-11-24 10:51:04.410064393 +0000
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole.dts	2026-11-24 10:51:04.400410713 +0000
+@@ -75,6 +75,8 @@
+ };
+ 
+ &spitouch {
++	/* Sleeps with the panel, and waits for a tap to wake (0008). */
++	panel = <&dsi_panel>;
+ 	st,dchip_id = /bits/ 8 <0x36 0x48>;
+ 	st,max-coords = <1079 2399>;
+ 	st,udfps-coords = <540 1769>;
+diff -u a/arch/arm64/boot/dts/exynos/google/gs101.dtsi b/arch/arm64/boot/dts/exynos/google/gs101.dtsi
+--- a/arch/arm64/boot/dts/exynos/google/gs101.dtsi	2026-11-24 10:51:04.399447806 +0000
++++ b/arch/arm64/boot/dts/exynos/google/gs101.dtsi	2026-11-24 10:51:04.401376120 +0000
+@@ -2275,7 +2275,7 @@
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+ 
+-			panel@0 {
++			dsi_panel: panel@0 {
+ 				compatible = "samsung,s6e3fc3";
+ 				reg = <0>;
+ 			};

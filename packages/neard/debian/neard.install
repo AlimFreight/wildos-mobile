@@ -1,0 +1,4 @@
+usr/libexec/nfc/*
+usr/lib/systemd/system/neard.service
+etc/dbus-1/system.d/*.conf usr/share/dbus-1/system.d/
+debian/main.conf etc/neard/

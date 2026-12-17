@@ -1,0 +1,38 @@
+Source: wildos-mobile-base
+Section: admin
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-mobile-base
+Architecture: all
+Depends: ${misc:Depends},
+         locales,
+         network-manager,
+         nftables,
+         pipewire-bin,
+         power-profiles-daemon,
+         python3,
+         python3-dbus,
+         python3-gi,
+         udev,
+         upower,
+         wireplumber (>= 0.5)
+Conflicts: apport, popularity-contest, whoopsie
+Description: Wild OS Mobile defaults
+ Settings that are on by default on every Wild OS Mobile phone:
+  * nftables firewall that drops all unsolicited inbound traffic
+  * always-on VPN and blocking connections without VPN, for VPN apps
+  * a private Wi-Fi address per network, randomised scanning
+  * no connectivity checks, location lookups or other background pings
+  * no LLMNR or multicast DNS answers on the network
+  * crash reports kept on the phone only, size-capped
+  * upgrades never pull in recommended extras
+  * the Camera and Microphone switches hold for every app: cameras are
+    the phone user's only while Camera is on, and capture sources are
+    muted in WirePlumber while Microphone is off
+  * Battery Saver caps the big CPU clusters and slows writeback, and comes
+    on by itself at the level set in Settings
+  * the phone's languages generated, and changeable without a password

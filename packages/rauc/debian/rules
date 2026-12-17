@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS  = hardening=+all
+
+# used in rauc-service.install to install rauc.service
+export systemdsystemunitdir = $(shell pkgconf --variable=systemdsystemunitdir systemd | sed s,^/,,)
+
+%:
+	dh $@ --without=autoreconf --buildsystem=meson --sourcedirectory=src
+
+override_dh_installsystemd:
+	dh_installsystemd --no-enable --no-start
+
+# The source comes from upstream.conf into src/; Debian's patches and
+# ours (0100) go on before it is configured, once.
+override_dh_auto_configure: patched-stamp
+	dh_auto_configure -- -Dgpt=enabled -Dstreaming=true
+
+patched-stamp:
+	sed -e '/^#/d' -e '/^$$/d' patches/series | while read -r p; do \
+		patch -d src -p1 --forward --no-backup-if-mismatch < patches/$$p || exit 1; \
+	done
+	touch $@

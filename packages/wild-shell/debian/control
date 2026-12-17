@@ -1,0 +1,50 @@
+Source: wild-shell
+Section: x11
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13),
+               cmake,
+               qt6-base-dev,
+               qt6-base-private-dev,
+               qt6-declarative-dev,
+               qt6-wayland-dev,
+               qt6-wayland-private-dev,
+               qt6-base-dev-tools,
+               qt6-declarative-dev-tools,
+               qt6-wayland-dev-tools,
+               libpam0g-dev,
+               libglib2.0-dev,
+               libwayland-dev,
+               libwayland-bin
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wild-shell
+Architecture: arm64 amd64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+         gnome-session-bin,
+         gnome-session-common,
+         gnome-settings-daemon,
+         libglib2.0-bin,
+         phoc,
+         wild-screenrec,
+         qml6-module-org-kde-layershell,
+         qml6-module-qtcore,
+         qml6-module-qtquick,
+         qml6-module-qtquick-effects,
+         qml6-module-qtquick-shapes,
+         qml6-module-qtquick-window,
+         qml6-module-qtqml-workerscript,
+         qt6-svg-plugins,
+         qt6-wayland,
+         libqt6sql6-sqlite,
+         wild-keyboard | squeekboard | phosh-osk-stub,
+         wireplumber,
+         pulseaudio-utils,
+         xdg-desktop-portal,
+         wildos-mobile-branding,
+         wild-ui (>= 0.4.18)
+Description: Wild OS phone shell
+ The Wild OS shell: lock screen, home, all apps, quick controls,
+ notifications, recent apps and gestures, written in Qt 6 / QML and running
+ on the Phoc compositor in place of Phosh's shell.

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "generated": "2026-11-21T18:58:36+00:00",
+  "lists": [
+    {
+      "file": "easylist.txt",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "name": "EasyList",
+      "sha256": "79ed9e90be8a9b71b2309f8a0b3eff73bd00b37b9d066c33eb78c20d8482c56b",
+      "size": 2080233,
+      "source": "https://easylist.to/easylist/easylist.txt"
+    },
+    {
+      "file": "easyprivacy.txt",
+      "license": "GPL-3.0-or-later OR CC-BY-SA-3.0",
+      "name": "EasyPrivacy",
+      "sha256": "98f6ac0485eaf4d3987d76ce711b75376965a1d6cb73be7d032a64e31e260b98",
+      "size": 1520558,
+      "source": "https://easylist.to/easylist/easyprivacy.txt"
+    }
+  ]
+}

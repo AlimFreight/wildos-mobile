@@ -1,0 +1,75 @@
+#!/usr/bin/python3
+"""Restart the phone after it has been locked for a long time.
+
+When every graphical session has been locked for RESTART_AFTER hours in a
+row, the phone restarts. The disk encryption key leaves memory, and the
+phone waits at the disk unlock screen. Time spent asleep counts.
+"""
+
+import os
+import subprocess
+import sys
+import time
+
+import dbus
+import dbus.mainloop.glib
+from gi.repository import GLib
+
+LOGIN1 = "org.freedesktop.login1"
+PROPS = "org.freedesktop.DBus.Properties"
+RESTART_AFTER = float(os.environ.get("WILD_RESTART_AFTER_HOURS", "18")) * 3600
+
+bus = None
+locked_since = None
+
+
+def now():
+    # Unlike the monotonic clock, the boot clock keeps counting in suspend.
+    return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def all_locked():
+    manager = dbus.Interface(bus.get_object(LOGIN1, "/org/freedesktop/login1"),
+                             "org.freedesktop.login1.Manager")
+    seen = False
+    for _sid, uid, _user, _seat, path in manager.ListSessions():
+        if uid < 1000:
+            continue
+        props = dbus.Interface(bus.get_object(LOGIN1, path), PROPS)
+        if props.Get("org.freedesktop.login1.Session", "Type") not in ("wayland", "x11"):
+            continue
+        seen = True
+        if not props.Get("org.freedesktop.login1.Session", "LockedHint"):
+            return False
+    return seen
+
+
+def check(*_args, **_kwargs):
+    global locked_since
+    try:
+        locked = all_locked()
+    except dbus.DBusException:
+        return True
+    if not locked:
+        locked_since = None
+    elif locked_since is None:
+        locked_since = now()
+    elif now() - locked_since >= RESTART_AFTER:
+        print("locked for too long; restarting so the keys leave memory", flush=True)
+        subprocess.run(["systemctl", "reboot"], check=False)
+    return True
+
+
+def main():
+    global bus
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    bus.add_signal_receiver(check, signal_name="PropertiesChanged",
+                            dbus_interface=PROPS, bus_name=LOGIN1, path_keyword="path")
+    check()
+    GLib.timeout_add_seconds(60, check)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

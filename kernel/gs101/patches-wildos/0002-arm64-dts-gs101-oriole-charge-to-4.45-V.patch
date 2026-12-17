@@ -1,0 +1,26 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-oriole: charge to 4.45 V
+
+The battery node capped the float voltage at 4.30 V, and the step
+charger drops every tier above that cap, so Google's top tier never ran:
+the phone stopped at about 90% (4.28 V by the fuel gauge) after hours on
+the charger. Stock charges this battery to 4.45 V
+(google,chg-cv-limits in the stock device tree), at half the current
+for that last tier and only between 20 and 42 C (google,chg-cc-limits),
+which the same table here already says.
+---
+ arch/arm64/boot/dts/exynos/google/gs101-oriole-battery.dtsi | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/arch/arm64/boot/dts/exynos/google/gs101-oriole-battery.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-oriole-battery.dtsi
+@@ -11,7 +11,7 @@
+ 		compatible = "simple-battery";
+ 		device-chemistry = "lithium-ion-polymer";
+ 		charge-full-design-microamp-hours = <4520000>;
+ 		constant-charge-current-max-microamp = <3000000>;
+-		constant-charge-voltage-max-microvolt = <4300000>;
++		constant-charge-voltage-max-microvolt = <4450000>;
+ 	};
+ };
+

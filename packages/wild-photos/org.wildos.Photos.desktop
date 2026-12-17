@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Comment=Pictures stored on this phone
+Exec=wild-photos %U
+Icon=org.wildos.Photos
+Terminal=false
+Categories=Graphics;Photography;Viewer;
+MimeType=image/jpeg;image/png;image/webp;image/gif;
+StartupNotify=true
+X-Purism-FormFactor=Workstation;Mobile;

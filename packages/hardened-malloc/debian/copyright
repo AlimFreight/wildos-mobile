@@ -1,0 +1,8 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: hardened_malloc
+Source: https://github.com/GrapheneOS/hardened_malloc
+
+Files: *
+Copyright: GrapheneOS and hardened_malloc contributors
+License: Expat
+ See src/LICENSE for the full text.

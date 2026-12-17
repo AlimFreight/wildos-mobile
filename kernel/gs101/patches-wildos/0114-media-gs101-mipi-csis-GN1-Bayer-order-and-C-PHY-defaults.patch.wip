@@ -1,0 +1,227 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: gs101-mipi-csis: follow the sensor's Bayer order, GN1 C-PHY defaults
+
+The video node only listed RGGB, so libcamera found no format for the
+GN1 (GRBG) and left the main camera out. The pixel format now follows
+the sink pad's code (still shifted one row for an odd leading_lines),
+and S_FMT from plain V4L2 takes the sensor's code too.
+
+The C-PHY settings that landed full GN1 frames on 2026-11-29 become the
+defaults: channels 1-3 parked on VC 15, interleave 3, QURGENT 3 and the
+CAM domain at 533 MHz.
+
+Kept as .wip, not built: on 2026-12-02 the same settings (and the
+2026-11-29 module) gave SOTSYNC errors at the default settle and, at
+settle 4, clean framing with ERR_OVER and a full WDMA FIFO, and the
+phone reset twice within minutes of those streams. With the GN1 listed,
+the camera app would open it. Not to be built until the GN1 streams
+clean again and the IMX355 and IMX386 are re-tested with QURGENT 3.
+
+---
+--- a/drivers/media/platform/samsung/gs101-mipi-csis.c
++++ b/drivers/media/platform/samsung/gs101-mipi-csis.c
+@@ -164,7 +164,11 @@ module_param_named(pixel_mode, gs101_csis_pixel_mode, uint, 0644);
+  */
+ static unsigned int gs101_csis_cam_dvfs_khz = 400000;
+ module_param_named(cam_dvfs_khz, gs101_csis_cam_dvfs_khz, uint, 0644);
+-static unsigned int gs101_csis_cam_dvfs_cphy_khz = 400000;
++/*
++ * The GN1's C-PHY line bursts (~1.6 GB/s) overran the WDMA at 400 MHz: ERR_OVER
++ * and a full WDMA FIFO. At 533 MHz every line of every frame lands (2026-11-29).
++ */
++static unsigned int gs101_csis_cam_dvfs_cphy_khz = 533000;
+ module_param_named(cam_dvfs_cphy_khz, gs101_csis_cam_dvfs_cphy_khz, uint, 0644);
+ MODULE_PARM_DESC(pixel_mode, "link ISP_CONFIG PIXEL_MODE: 0 single, 1 dual, 2 quad (default 2)");
+ 
+@@ -289,23 +293,26 @@ MODULE_PARM_DESC(pingpong, "WDMA ping-pong between two address slots (default 1;
+  * INTERLEAVE_MODE 3 (VC and data type) with channels 1-3 parked on VC 15,
+  * because on gs201 a channel left on VC 1 cut channel 0 to 8 bits.
+  */
+-static int gs101_csis_cphy_interleave = -1;
++static int gs101_csis_cphy_interleave = 3;
+ module_param_named(cphy_interleave, gs101_csis_cphy_interleave, int, 0644);
+-MODULE_PARM_DESC(cphy_interleave, "C-PHY link CMN_CTRL INTERLEAVE_MODE 0-3 (-1: leave at reset, 0)");
++MODULE_PARM_DESC(cphy_interleave, "C-PHY link CMN_CTRL INTERLEAVE_MODE 0-3 (default 3; -1: leave at reset, 0)");
+ 
+-static bool gs101_csis_cphy_park_vc;
++static bool gs101_csis_cphy_park_vc = true;
+ module_param_named(cphy_park_vc, gs101_csis_cphy_park_vc, bool, 0644);
+-MODULE_PARM_DESC(cphy_park_vc, "C-PHY link: channels 1-3 on VC 15, data type 0x3f, size 0 (default 0)");
++MODULE_PARM_DESC(cphy_park_vc, "C-PHY link: channels 1-3 on VC 15, data type 0x3f, size 0 (default 1)");
+ 
+ /* Stock writes 0x7fff; the register resets to 0x7fff7fff. 0 leaves it. */
+ static unsigned int gs101_csis_cphy_lrte;
+ module_param_named(cphy_lrte, gs101_csis_cphy_lrte, uint, 0644);
+ MODULE_PARM_DESC(cphy_lrte, "C-PHY link LRTE_CONFIG (0x600) value (0: leave at reset)");
+ 
+-/* Stock and omamobile write 3 to the DMA common QURGENT enable (0xa0). */
+-static int gs101_csis_qurgent = -1;
++/*
++ * Stock and omamobile write 3 to the DMA common QURGENT enable (0xa0). Without
++ * it only 53 of the GN1's 1136 lines landed (2026-11-29).
++ */
++static int gs101_csis_qurgent = 3;
+ module_param_named(qurgent, gs101_csis_qurgent, int, 0644);
+-MODULE_PARM_DESC(qurgent, "DMA common QURGENT_EN value at start (-1: leave)");
++MODULE_PARM_DESC(qurgent, "DMA common QURGENT_EN value at start (default 3; -1: leave)");
+ 
+ /*
+  * omamobile's WDMA lost lines a few into each frame until INT and MIF were
+@@ -1324,16 +1331,71 @@ static u32 gs101_csis_effective_wdma_fmt(struct gs101_csis *csis)
+ 
+ /*
+  * V4L2 pixel format matching the WDMA layout: 16-bit unpacked for FMT 6.
+- * Bayer order: the sensor's RGGB, shifted one row (GBRG) when an odd number
++ * Bayer order: the sensor's (the sink pad code), shifted one row when an odd number
+  * of leading non-image lines precedes the image (see leading_lines).
+  */
+-static u32 gs101_csis_pixelformat(struct gs101_csis *csis)
++static const u32 gs101_csis_bayer10_codes[] = {
++	MEDIA_BUS_FMT_SRGGB10_1X10, MEDIA_BUS_FMT_SGRBG10_1X10,
++	MEDIA_BUS_FMT_SGBRG10_1X10, MEDIA_BUS_FMT_SBGGR10_1X10,
++};
++
++/* Index into gs101_csis_bayer10_codes, -1 for anything else. */
++static int gs101_csis_bayer_index(u32 code)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(gs101_csis_bayer10_codes); i++)
++		if (gs101_csis_bayer10_codes[i] == code)
++			return i;
++	return -1;
++}
++
++/*
++ * The sensor's Bayer order as the link carries it (the sink pad's code), as an
++ * index into gs101_csis_bayer10_codes. The IMX355 and IMX386 send RGGB, the
++ * GN1 GRBG; the WDMA does not care which.
++ */
++static int gs101_csis_sink_bayer(struct gs101_csis *csis)
+ {
+-	bool unpacked = gs101_csis_effective_wdma_fmt(csis) == 6;
++	struct v4l2_subdev_state *state;
++	int idx = 0;
+ 
+-	if (csis->leading_lines & 1)
+-		return unpacked ? V4L2_PIX_FMT_SGBRG10 : V4L2_PIX_FMT_SGBRG10P;
+-	return unpacked ? V4L2_PIX_FMT_SRGGB10 : V4L2_PIX_FMT_SRGGB10P;
++	state = v4l2_subdev_lock_and_get_active_state(&csis->sd);
++	if (state) {
++		idx = gs101_csis_bayer_index(
++			v4l2_subdev_state_get_format(state, GS101_CSIS_PAD_SINK)->code);
++		v4l2_subdev_unlock_state(state);
++	}
++	return idx < 0 ? 0 : idx;
++}
++
++/*
++ * The order in memory: one leading line moves every row down by one, which
++ * swaps RGGB with GBRG and GRBG with BGGR (indexes 0 and 2, 1 and 3).
++ */
++static int gs101_csis_mem_bayer(struct gs101_csis *csis, int sensor_idx)
++{
++	return (csis->leading_lines & 1) ? sensor_idx ^ 2 : sensor_idx;
++}
++
++static u32 gs101_csis_pixelformat_for(struct gs101_csis *csis, int sensor_idx)
++{
++	static const u32 packed[] = {
++		V4L2_PIX_FMT_SRGGB10P, V4L2_PIX_FMT_SGRBG10P,
++		V4L2_PIX_FMT_SGBRG10P, V4L2_PIX_FMT_SBGGR10P,
++	};
++	static const u32 unpacked[] = {
++		V4L2_PIX_FMT_SRGGB10, V4L2_PIX_FMT_SGRBG10,
++		V4L2_PIX_FMT_SGBRG10, V4L2_PIX_FMT_SBGGR10,
++	};
++	int i = gs101_csis_mem_bayer(csis, sensor_idx);
++
++	return gs101_csis_effective_wdma_fmt(csis) == 6 ? unpacked[i] : packed[i];
++}
++
++static u32 gs101_csis_pixelformat(struct gs101_csis *csis)
++{
++	return gs101_csis_pixelformat_for(csis, gs101_csis_sink_bayer(csis));
+ }
+ 
+ /*
+@@ -1344,8 +1406,12 @@ static u32 gs101_csis_pixelformat(struct gs101_csis *csis)
+  */
+ static u32 gs101_csis_pixelformat8(struct gs101_csis *csis)
+ {
+-	return (csis->leading_lines & 1) ? V4L2_PIX_FMT_SGBRG8 :
+-					   V4L2_PIX_FMT_SBGGR8;
++	static const u32 order8[] = {
++		V4L2_PIX_FMT_SBGGR8,	/* RGGB data, see above */
++		V4L2_PIX_FMT_SGRBG8, V4L2_PIX_FMT_SGBRG8, V4L2_PIX_FMT_SBGGR8,
++	};
++
++	return order8[gs101_csis_mem_bayer(csis, gs101_csis_sink_bayer(csis))];
+ }
+ 
+ /*
+@@ -2039,6 +2105,23 @@ static void gs101_csis_set_link_size(struct gs101_csis *csis, u32 w, u32 h)
+ 	v4l2_subdev_unlock_state(state);
+ }
+ 
++/* The sensor's Bayer code onto the link, so the video node reports its order. */
++static void gs101_csis_set_link_code(struct gs101_csis *csis, u32 code)
++{
++	struct v4l2_subdev_state *state;
++	struct v4l2_mbus_framefmt *fmt;
++
++	if (gs101_csis_bayer_index(code) < 0)
++		return;
++	state = v4l2_subdev_lock_and_get_active_state(&csis->sd);
++	if (!state)
++		return;
++	fmt = v4l2_subdev_state_get_format(state, GS101_CSIS_PAD_SINK);
++	fmt->code = code;
++	*v4l2_subdev_state_get_format(state, GS101_CSIS_PAD_SOURCE) = *fmt;
++	v4l2_subdev_unlock_state(state);
++}
++
+ /*
+  * Pure V4L2 users (motion, v4l2-ctl) only S_FMT the video node; libcamera
+  * sets the sensor's mode itself first. Push the requested size into the
+@@ -2073,6 +2156,7 @@ static void gs101_csis_set_sensor_size(struct gs101_csis *csis, u32 *w, u32 *h)
+ 			 fmt.format.width, fmt.format.height, *w, *h);
+ 	*w = fmt.format.width;
+ 	*h = fmt.format.height;
++	gs101_csis_set_link_code(csis, fmt.format.code);
+ }
+ 
+ static void gs101_csis_set_pixfmt(struct gs101_csis *csis,
+@@ -2082,7 +2166,7 @@ static void gs101_csis_set_pixfmt(struct gs101_csis *csis,
+ 	u32 w, h;
+ 
+ 	if (!gs101_csis_is_8bit(pf->pixelformat))	/* 8-bit kept when asked for (motion) */
+-		pf->pixelformat = gs101_csis_pixelformat(csis);	/* sensor RGGB, row-shifted if leading_lines is odd */
++		pf->pixelformat = gs101_csis_pixelformat(csis);	/* sensor order, row-shifted if leading_lines is odd */
+ 	else
+ 		pf->pixelformat = gs101_csis_pixelformat8(csis);
+ 	pf->field = V4L2_FIELD_NONE;
+@@ -2209,11 +2293,19 @@ static int gs101_csis_enum_fmt(struct file *file, void *priv,
+ 	 * V4L2_CAP_IO_MC: libcamera's simple pipeline enumerates the video
+ 	 * node's formats filtered by the media bus code it set on the subdev
+ 	 * chain ("Media bus code filtering not supported" otherwise, 2026-09-19).
+-	 * The WDMA writes whatever Bayer order the sensor sends, 10 bit in 16;
+-	 * the only pixel format we expose is SRGGB10P (imx355/imx386 order).
++	 * The WDMA writes whatever Bayer order the sensor sends, 10 bit in 16,
++	 * so the pixel format follows the code: RGGB for the IMX355 and IMX386,
++	 * GRBG for the GN1. With RGGB only, libcamera found no format for the
++	 * GN1 and left the main camera out.
+ 	 */
+-	if (f->mbus_code && f->mbus_code != MEDIA_BUS_FMT_SRGGB10_1X10)
+-		return -EINVAL;
++	if (f->mbus_code) {
++		int idx = gs101_csis_bayer_index(f->mbus_code);
++
++		if (idx < 0)
++			return -EINVAL;
++		f->pixelformat = gs101_csis_pixelformat_for(video_drvdata(file), idx);
++		return 0;
++	}
+ 	f->pixelformat = gs101_csis_pixelformat(video_drvdata(file));
+ 	return 0;
+ }

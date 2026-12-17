@@ -1,0 +1,2 @@
+# Applied in order by debian/rules (the source is fetched fresh, upstream.conf).
+0001-add-the-omamobile_udfps-driver.patch

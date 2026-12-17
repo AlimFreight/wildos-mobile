@@ -1,0 +1,32 @@
+[package]
+name = "ytengine"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.85"
+license = "GPL-3.0-only"
+publish = false
+description = "The YouTube and YouTube Music engine of Reel and Encore: RustyPipe behind a small C interface"
+
+[lib]
+crate-type = ["staticlib"]
+path = "src/lib.rs"
+
+[dependencies]
+# RustyPipe talks to YouTube's own Innertube API the way the official apps
+# do, with no account and no API key. native-tls links the phone's OpenSSL
+# rather than carrying a second TLS stack in every bundle.
+rustypipe = { version = "=0.11.4", default-features = false, features = ["rss", "native-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+futures = "0.3"
+# The same reqwest RustyPipe uses, for the one request it cannot make (see
+# visionos_player in src/lib.rs).
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+serde_json = "1"
+time = "0.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

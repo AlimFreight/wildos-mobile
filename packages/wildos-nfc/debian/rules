@@ -1,0 +1,9 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+%:
+	dh $@ --buildsystem=cmake
+
+# Qt 6 needs its build-machine tools (moc) when cross-building.
+override_dh_auto_configure:
+	dh_auto_configure -- -DQT_HOST_PATH=/usr

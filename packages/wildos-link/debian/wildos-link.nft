@@ -1,0 +1,8 @@
+# The phone link (wildos-link). The PC plugged in asks for its address on the
+# USB link (wildos-link-usb), and a paired PC dials the daemon on 1716 over
+# that link or a home network. Only private addresses: on a public network
+# nothing answers, and on any network the daemon only talks to keys it paired.
+iifname "usb0" udp dport 67 accept
+iifname "usb0" tcp dport 1716 accept
+ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 } tcp dport 1716 accept
+ip6 saddr fe80::/10 tcp dport 1716 accept

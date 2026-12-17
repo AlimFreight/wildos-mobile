@@ -1,0 +1,106 @@
+libssc (0.4.4-2.1+wildos1) trixie; urgency=medium
+
+  * Wild OS: Debian's libssc from forky built for trixie, for sensors on
+    the OnePlus 6T through the SLPI (iio-sensor-proxy's SSC drivers).
+    Without the mock server and tests (patches/0001), so no installed
+    tests, no GObject introspection and no Vala bindings: libssc2,
+    libssc-dev and libssc-bin (ssccli) only.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 12:00:00 +0000
+
+libssc (0.4.4-2.1) unstable; urgency=medium
+
+  * Non-maintainer upload.
+  * Remove Multi-Arch: same from libssc-tests, as the content changes across
+    architectures, and it contains installed tests that do not need to be
+    available for more than one architecture at the same time.
+    (Closes: #1147979)
+
+ -- Pino Toscano <pino@debian.org>  Tue, 03 Nov 2026 12:01:17 +0100
+
+libssc (0.4.4-2) unstable; urgency=medium
+
+  * Add patches to prevent 100% CPU usage.
+    Backported from upstream MR.
+
+ -- Guido Günther <agx@sigxcpu.org>  Tue, 08 Sep 2026 10:19:02 +0200
+
+libssc (0.4.4-1) unstable; urgency=medium
+
+  * New upstream release
+  * Depend on python-dev.
+    Eases Python transitions (Closes: #1143332)
+  * Add package with installed tests.
+    This allows us to test more in e.g. autopkg tests
+  * Enable tests again
+
+ -- Guido Günther <agx@sigxcpu.org>  Fri, 04 Sep 2026 10:42:18 +0200
+
+libssc (0.4.2-3) unstable; urgency=medium
+
+  * Team upload.
+  * Set Vcs fields to DebianOnMobile team on Salsa
+  * d/watch: version=5
+  * Standards-Version: 4.7.4 (Removed Priority field)
+
+ -- Andreas Tille <tille@debian.org>  Thu, 02 Apr 2026 15:28:32 +0200
+
+libssc (0.4.2-2) unstable; urgency=medium
+
+  * Restrict architecture list
+    qrtr is only a thing on arm atm. The mock server needs libqrtr
+    so use the same architecture list.
+
+ -- Guido Günther <agx@sigxcpu.org>  Sun, 22 Mar 2026 11:32:48 +0100
+
+libssc (0.4.2-1) unstable; urgency=medium
+
+  * Upload to unstable
+  * New upstream release
+  * Drop patches. Applied upstream
+  * Skip tests. The fail due to missing files
+  * Update mock paths
+  * Adjust to soname bump
+
+ -- Guido Günther <agx@sigxcpu.org>  Fri, 20 Mar 2026 15:01:03 +0100
+
+libssc (0.3.0-1) experimental; urgency=medium
+
+  * New upstream release
+  * Drop patches. Applied upstream
+  * Update symbols
+  * Adjust to so-name bump
+  * Add leak fixes from upstream merge request
+  * Add GObject introspection and vapi files
+
+ -- Guido Günther <agx@sigxcpu.org>  Thu, 08 Jan 2026 13:29:09 +0100
+
+libssc (0.2.2-1) experimental; urgency=medium
+
+  * New upstream release
+  * Drop patches. Applied upstream
+  * libssc: Don't leak thread related symbols into global scope
+  * libssc-dev: Add missing dependencies
+  * Add autopkgtest
+
+ -- Guido Günther <agx@sigxcpu.org>  Sun, 24 Aug 2025 18:32:50 +0200
+
+libssc (0.2.1-1) experimental; urgency=medium
+
+  * New upstream release
+  * Add new build and test dependencies
+  * tests: Use g_assert_no_error
+  * mocking: Don't bother which python is found
+  * Adust installation paths
+  * Add new symbols
+  * libssc: Don't leak *_thread_running symbols
+  * Bump standards version
+  * d/copyright: Remove redundant globbing
+
+ -- Guido Günther <agx@sigxcpu.org>  Thu, 20 Feb 2025 17:19:52 +0100
+
+libssc (0.1.6-1) experimental; urgency=medium
+
+  * Initial release (Closes: #1075789)
+
+ -- Guido Günther <agx@sigxcpu.org>  Fri, 05 Jul 2024 09:01:17 +0200

@@ -1,0 +1,84 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] media: gs101-mipi-csis: keep the scratch frame between streams
+
+start_streaming allocated a whole frame of coherent memory for the
+scratch frame (where the WDMA writes when no buffer is queued) and
+stop_streaming freed it. A camera app that restarts the stream for every
+photo (binned viewfinder, full-size still, back again) churned through
+those allocations, and on oriole one of them oopsed in the cache clean
+of the fresh pages (dma_direct_alloc, arch_dma_prep_coherent) with the
+stream's lock held, leaving every later open of the video node waiting
+for ever. Keep the scratch frame from stream to stream, grow it only
+when a larger format needs more, and free it when the device goes.
+
+---
+diff --git a/drivers/media/platform/samsung/gs101-mipi-csis.c b/drivers/media/platform/samsung/gs101-mipi-csis.c
+index 44e1dde..b5ddaba 100644
+--- a/drivers/media/platform/samsung/gs101-mipi-csis.c
++++ b/drivers/media/platform/samsung/gs101-mipi-csis.c
+@@ -1567,12 +1567,26 @@ static int gs101_csis_start_streaming(struct vb2_queue *q, unsigned int count)
+ 		goto err_phy;
+ 	}
+ 
+-	csis->scratch_size = csis->pixfmt.sizeimage;
+-	csis->scratch = dma_alloc_coherent(csis->dev, csis->scratch_size,
+-					   &csis->scratch_addr, GFP_KERNEL);
++	/*
++	 * The scratch frame is kept from one stream to the next and only
++	 * grown: a camera app restarts the stream for every photo (binned
++	 * viewfinder, full-size still and back), and allocating a whole frame
++	 * of coherent memory each time ended in an oops in the cache
++	 * maintenance of a fresh allocation on oriole.
++	 */
++	if (csis->scratch && csis->scratch_size < csis->pixfmt.sizeimage) {
++		dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
++				  csis->scratch_addr);
++		csis->scratch = NULL;
++	}
+ 	if (!csis->scratch) {
+-		ret = -ENOMEM;
+-		goto err_phy;
++		csis->scratch_size = csis->pixfmt.sizeimage;
++		csis->scratch = dma_alloc_coherent(csis->dev, csis->scratch_size,
++						   &csis->scratch_addr, GFP_KERNEL);
++		if (!csis->scratch) {
++			ret = -ENOMEM;
++			goto err_phy;
++		}
+ 	}
+ 
+ 	if (gs101_csis_dma_ctx >= 0 && gs101_csis_dma_ctx <= 3 &&
+@@ -1628,11 +1642,6 @@ err_hw_stop:
+ 		gs101_csis_ctx_owner[csis->dma_ch] = NULL;
+ 	gs101_csis_hw_stop(csis);
+ err_phy:
+-	if (csis->scratch) {
+-		dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
+-				  csis->scratch_addr);
+-		csis->scratch = NULL;
+-	}
+ 	if (csis->num_phys) {
+ 		phy_power_off(csis->phys[0]);
+ 		phy_exit(csis->phys[0]);
+@@ -1664,11 +1673,6 @@ static void gs101_csis_stop_streaming(struct vb2_queue *q)
+ 	video_device_pipeline_stop(&csis->vdev);
+ 	gs101_csis_return_buffers(csis, VB2_BUF_STATE_ERROR);
+ 	csis->cur_buf = NULL;
+-	if (csis->scratch) {
+-		dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
+-				  csis->scratch_addr);
+-		csis->scratch = NULL;
+-	}
+ }
+ 
+ static const struct vb2_ops gs101_csis_vb2_ops = {
+@@ -2403,6 +2407,9 @@ static void gs101_csis_remove(struct platform_device *pdev)
+ 	v4l2_device_unregister(&csis->v4l2_dev);
+ 	media_device_cleanup(&csis->mdev);
+ 	clk_bulk_disable_unprepare(csis->num_clks, csis->clks);
++	if (csis->scratch)
++		dma_free_coherent(csis->dev, csis->scratch_size, csis->scratch,
++				  csis->scratch_addr);
+ 	of_reserved_mem_device_release(&pdev->dev);
+ }
+ 

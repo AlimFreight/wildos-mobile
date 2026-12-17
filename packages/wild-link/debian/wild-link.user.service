@@ -1,0 +1,18 @@
+[Unit]
+Description=Wild OS phone link agent (notifications, texts, calls, clipboard and files for the paired computer)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/wild-link/wild-link-agent
+Restart=on-failure
+# A session service, not an app: wildos-perfd only freezes app.slice, and
+# a call or a ring from the computer must get through while apps are frozen.
+Slice=session.slice
+NoNewPrivileges=yes
+# Everything goes through the wildos-link daemon over D-Bus; the agent
+# itself opens no network sockets.
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,25 @@
+# The host side of fingerprint, as root and outside the sandbox: loads the
+# sensor's driver, gives the bridge the panel's LHBM switch, makes the
+# read-only copies of persist's ss/ and mfg_data once, checks the TDP guard,
+# and hands wildos-fp.service its one start for this boot. Separate from
+# wildos-fp.service because that unit's device policy, set when it starts,
+# lists nodes that only exist once goodix_fp is loaded, and because reading
+# mfg_data needs a block device the stack itself must never open.
+[Unit]
+Description=Wild OS fingerprint: checks and read-only copies before secure storage
+Documentation=file:///usr/share/doc/wildos-fingerprint/README.md
+ConditionPathExists=/var/lib/wildos-fp/android/root
+Wants=run-oriole-persist.mount
+After=run-oriole-persist.mount systemd-udevd.service systemd-modules-load.service
+Before=wildos-fp.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos-fp/wildos-fp-chroot prepare
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077

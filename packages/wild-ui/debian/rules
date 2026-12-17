@@ -1,0 +1,15 @@
+#!/usr/bin/make -f
+include /usr/share/dpkg/architecture.mk
+QMLDIR = debian/wild-ui/usr/lib/$(DEB_HOST_MULTIARCH)/qt6/qml/Wild/Ui
+
+%:
+	dh $@
+
+override_dh_auto_build:
+
+override_dh_auto_install:
+	install -d $(QMLDIR)/icons
+	install -m 0644 Ui/*.qml $(QMLDIR)/
+	install -m 0644 Ui/*.js $(QMLDIR)/
+	install -m 0644 icons/*.svg $(QMLDIR)/icons/
+	sh gen-qmldir.sh $(QMLDIR)

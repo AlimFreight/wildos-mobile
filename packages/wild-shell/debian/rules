@@ -1,0 +1,39 @@
+#!/usr/bin/make -f
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+PKG = debian/wild-shell
+
+%:
+	dh $@ --buildsystem=cmake
+
+# Qt 6 needs its build-machine tools (moc, qmlcachegen, qtwaylandscanner)
+# when cross-building.
+override_dh_auto_configure:
+	dh_auto_configure -- -DQT_HOST_PATH=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec
+
+override_dh_auto_install:
+	dh_auto_install
+	install -D -m 0755 session/wild-session $(PKG)/usr/bin/wild-session
+	install -D -m 0644 session/phoc.ini $(PKG)/usr/share/wild-shell/phoc.ini
+	install -D -m 0644 session/wild.desktop $(PKG)/usr/share/wayland-sessions/wild.desktop
+	install -D -m 0644 session/wild.session $(PKG)/usr/share/gnome-session/sessions/wild.session
+	install -D -m 0644 session/org.wildos.Shell.service $(PKG)/usr/lib/systemd/user/org.wildos.Shell.service
+	install -D -m 0644 session/org.wildos.Shell.target $(PKG)/usr/lib/systemd/user/org.wildos.Shell.target
+	install -D -m 0644 session/session.conf $(PKG)/usr/lib/systemd/user/gnome-session@wild.target.d/session.conf
+	install -D -m 0644 session/wild-shell.pam $(PKG)/etc/pam.d/wild-shell
+	install -D -m 0644 session/org.wildos.Shell.desktop $(PKG)/usr/share/applications/org.wildos.Shell.desktop
+	install -D -m 0644 session/91_wild-shell.gschema.override $(PKG)/usr/share/glib-2.0/schemas/91_wild-shell.gschema.override
+	install -D -m 0644 data/feedbackd/wildos.json $(PKG)/usr/share/wild-shell/feedbackd/wildos.json
+	install -D -m 0644 -t $(PKG)/usr/share/sounds/wildos data/sounds/wildos/index.theme
+	install -D -m 0644 -t $(PKG)/usr/share/sounds/wildos/stereo data/sounds/wildos/stereo/*.wav
+	install -D -m 0644 session/wild.portal $(PKG)/usr/share/xdg-desktop-portal/portals/wild.portal
+	install -D -m 0644 session/wild-portals.conf $(PKG)/usr/share/xdg-desktop-portal/wild-portals.conf
+	install -D -m 0755 session/wild-boot-handover $(PKG)/usr/libexec/wild-boot-handover
+	install -D -m 0644 session/plymouth-quit-wild.conf \
+		$(PKG)/usr/lib/systemd/system/plymouth-quit.service.d/wild-shell.conf
+
+# The hand-over belongs to the start; installing the package on a running
+# phone must not run it.
+override_dh_installsystemd:
+	dh_installsystemd --no-start --no-stop-on-upgrade --name=wild-boot-handover
+
+override_dh_auto_test:

@@ -1,0 +1,152 @@
+{{- $architecture := or .architecture "arm64" -}}
+{{- $suite := or .suite "trixie" -}}
+{{- $mirror := or .mirror "http://deb.debian.org/debian" -}}
+{{- $username := or .username "wild" -}}
+{{- $password := or .password "1234" -}}
+{{- $hostname := or .hostname "wildos" -}}
+{{- $rootfs := or .rootfs "rootfs.tar.gz" -}}
+
+# Architecture-wide root filesystem: Debian + Mobian + stock Phosh.
+# Structure follows Mobian's own recipes (mobian-recipes, mobian-trixie branch).
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: debootstrap
+    suite: {{ $suite }}
+    components: [ main ]
+    mirror: {{ $mirror }}
+    variant: minbase
+
+  - action: apt
+    description: Install the Mobian archive key
+    recommends: false
+    packages: [ ca-certificates, mobian-archive-keyring ]
+
+  - action: run
+    description: Set up Debian and Mobian apt sources
+    chroot: true
+    script: scripts/setup-apt.sh {{ $suite }} {{ $mirror }}
+
+  # An explicit list instead of Mobian's mobian-phosh metapackage, which
+  # hard-depends on Phosh's apps, Control Center, Rygel, fwupd, Qt 5 and
+  # every locale (docs/system-audit.md, D41). What our own packages need
+  # comes with their Depends at the image stage; this is the system under
+  # them. Device recipes add their kernel, firmware and SoC daemons.
+  - action: apt
+    description: Install the phone's base system
+    recommends: false
+    packages:
+      - systemd-sysv
+      - dbus-user-session
+      - libpam-systemd
+      - libnss-myhostname
+      - libnss-systemd
+      - systemd-resolved
+      - systemd-timesyncd
+      - systemd-zram-generator
+      - systemd-coredump
+      - udev
+      - kmod
+      - procps
+      # fsck.ext4 for the root filesystem. Without it the initramfs's
+      # check fails and initramfs-tools sleeps 5 s before mounting root.
+      - e2fsprogs
+      - zstd
+      - ca-certificates
+      - locales
+      - cracklib-runtime
+      # Session: greetd starts it (D27) and starts it again, locked, when
+      # it ends (image/scripts/setup-session.sh); no greeter is installed.
+      # The portals serve sandboxed apps (wild-portals.conf).
+      - greetd
+      - phoc
+      - xwayland
+      - gnome-session-bin
+      - gnome-settings-daemon
+      - xdg-desktop-portal
+      - xdg-desktop-portal-phosh
+      - xdg-desktop-portal-wlr
+      # The Wild OS app sandbox.
+      - bubblewrap
+      - xdg-dbus-proxy
+      - xdg-user-dirs
+      - dconf-gsettings-backend
+      - gsettings-desktop-schemas
+      - gnome-keyring
+      - libpam-gnome-keyring
+      - polkitd
+      - pkexec
+      - accountsservice
+      # Contacts, Clock and Calendar data (spec P1).
+      - evolution-data-server
+      # Radios, power and sensors.
+      - network-manager
+      # Riseup and most providers ship OpenVPN; WireGuard is built into NetworkManager (D93).
+      - network-manager-openvpn
+      # Location for apps through the shell's permission prompt (Maps, Browser, Settings).
+      - geoclue-2.0
+      - wpasupplicant
+      - dnsmasq-base
+      - modemmanager
+      - bluez
+      - rfkill
+      - iw
+      - wireless-regdb
+      - upower
+      - iio-sensor-proxy
+      # Sound, calls and haptics.
+      - pipewire-audio
+      - pipewire-pulse
+      - wireplumber
+      - rtkit
+      - alsa-ucm-conf
+      - alsa-utils
+      # The Browser app links the system QtWebEngine (apps/browser, level 2).
+      - libqt6webenginequick6
+      - qml6-module-qtwebengine
+      - qml6-module-qtwebchannel
+      - libqt6webenginecore6-bin
+      - callaudiod
+      - feedbackd
+      - feedbackd-device-themes
+      - sound-theme-phosh
+      # Picture messages, and the camera: Qt Multimedia's FFmpeg backend
+      # (in libqt6multimedia6) reads V4L2; libcamera's V4L2 layer serves
+      # sensors behind the sdm845 camera pipeline; ZXing scans codes.
+      - mmsd-tng
+      - qml6-module-qtmultimedia
+      - libqt6multimedia6
+      - libcamera-v4l2
+      - libcamera-ipa
+      - libzxing3
+      # Graphics and fonts.
+      - libgl1-mesa-dri
+      - libegl-mesa0
+      - mesa-vulkan-drivers
+      - adwaita-icon-theme
+      - fonts-noto-core
+      - fonts-noto-cjk
+      - fonts-noto-color-emoji
+      - libglib2.0-bin
+      - python3-dbus
+      - python3-gi
+
+  - action: run
+    description: Disable getty on the display, as Mobian does for Phosh
+    chroot: true
+    command: systemctl disable getty@.service
+
+  - action: run
+    description: Create the default user
+    chroot: true
+    script: scripts/setup-user.sh {{ $username }} {{ $password }}
+
+  - action: run
+    description: Set up the system
+    chroot: true
+    script: scripts/setup-system.sh {{ $hostname }}
+
+  - action: pack
+    file: {{ $rootfs }}
+    compression: gz

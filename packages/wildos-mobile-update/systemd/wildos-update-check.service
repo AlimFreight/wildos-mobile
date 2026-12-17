@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for a Wild OS update
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wildos/update/wild-update check --quiet
+Slice=wildos-background.slice
+Nice=10

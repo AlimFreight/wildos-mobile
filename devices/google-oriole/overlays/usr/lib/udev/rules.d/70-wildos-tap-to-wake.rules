@@ -1,0 +1,10 @@
+# The shell turns tap to wake on and off (Settings, Display) by writing the
+# touch driver's tap_to_wake file (kernel patch 0008). It runs as the phone's
+# user, so people on the phone (group users) may write that file, and only it.
+#
+# The scan with the panel off: this firmware reports no touches in either
+# of its low power modes (03 10, 03 11, 01), only in active mutual sense
+# (00 01), tried on the phone on 2026-11-24.
+ACTION=="add|bind", SUBSYSTEM=="spi", DRIVER=="fts", \
+  RUN+="/bin/chgrp users /sys%p/tap_to_wake", RUN+="/bin/chmod 0664 /sys%p/tap_to_wake", \
+  RUN+="/bin/sh -c 'echo 00 01 > /sys%p/tap_scan'"

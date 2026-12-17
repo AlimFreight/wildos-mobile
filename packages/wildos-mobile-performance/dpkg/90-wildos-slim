@@ -1,0 +1,15 @@
+# Wild OS leaves out packages' documentation, manual pages, info pages and
+# GNOME help: a phone has no viewer for any of them. Copyright notices stay,
+# as Debian requires. Translations are kept for the languages the phone
+# ships (English today); add a path-include line for each new language.
+path-exclude /usr/share/doc/*
+path-include /usr/share/doc/*/copyright
+path-exclude /usr/share/man/*
+path-exclude /usr/share/info/*
+path-exclude /usr/share/help/*
+path-exclude /usr/share/gtk-doc/*
+path-exclude /usr/share/lintian/*
+path-exclude /usr/share/locale/*
+path-include /usr/share/locale/locale.alias
+path-include /usr/share/locale/en/*
+path-include /usr/share/locale/en_GB/*

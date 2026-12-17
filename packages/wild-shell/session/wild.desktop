@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Wild OS
+Comment=The Wild OS phone shell
+Exec=wild-session
+Type=Application
+DesktopNames=Wild;Phosh;GNOME;

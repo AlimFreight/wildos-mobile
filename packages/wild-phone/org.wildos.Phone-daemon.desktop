@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Phone calls
+Comment=Rings for incoming calls
+Exec=wild-phone --daemon
+Icon=org.wildos.Phone
+Terminal=false
+NoDisplay=true
+OnlyShowIn=Wild;
+X-GNOME-AutoRestart=true
+X-GNOME-Autostart-Phase=Applications

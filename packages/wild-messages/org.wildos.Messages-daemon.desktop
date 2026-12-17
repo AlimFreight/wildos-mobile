@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Text messages
+Comment=Receives text messages
+Exec=wild-messages --daemon
+Icon=org.wildos.Messages
+Terminal=false
+NoDisplay=true
+OnlyShowIn=Wild;
+X-GNOME-AutoRestart=true
+X-GNOME-Autostart-Phase=Applications

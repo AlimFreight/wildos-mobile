@@ -1,0 +1,38 @@
+wild-link (0.1.3) trixie; urgency=medium
+
+  * The picture for the computer's Phone widget is the home screen, taken
+    by the shell while it is on screen, sent once each time the computer
+    connects (and when it asks), never a live picture of what is open.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 16:20:00 +0000
+
+wild-link (0.1.2) trixie; urgency=medium
+
+  * A small picture of the screen for the computer's Phone widget:
+    wildos.screen.request {maxWidth} is answered with wildos.screen
+    {width, height} and a JPEG of the screen, or {unavailable: true} while
+    the phone is locked or its screen is off. Its own switch, "screen".
+  * Signal reports at most every 3 s.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 15:30:00 +0000
+
+wild-link (0.1.1) trixie; urgency=medium
+
+  * Sends the mobile network and its signal (kdeconnect.connectivity_report)
+    from ModemManager while a modem is registered, so the computer can
+    show the phone's bars.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 12:40:00 +0000
+
+wild-link (0.1.0) trixie; urgency=medium
+
+  * The phone link agent: notifications with reply, actions and dismiss
+    in step; texts through Messages, with one-time codes marked
+    sensitive; ringing, answering and hanging up through Phone; the
+    shared clipboard, keeping passwords and codes on the phone; files
+    both ways and a read-only listing of the phone's own folders;
+    instant hotspot; find my phone through silent and Do not disturb;
+    media controls; battery; and Lock and linked duress from the
+    computer. Everything goes through the wildos-link daemon.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 28 Nov 2026 18:10:00 +0000

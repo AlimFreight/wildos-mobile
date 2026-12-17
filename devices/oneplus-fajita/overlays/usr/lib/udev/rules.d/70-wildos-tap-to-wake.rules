@@ -1,0 +1,7 @@
+# The shell turns tap to wake on and off (Settings, Display) by writing the
+# touch driver's tap_to_wake file (sdm845 kernel patch 0005), on the rmi4
+# device of the Synaptics S3706: /sys/bus/rmi4/devices/rmi4-00/tap_to_wake.
+# It runs as the phone's user, so people on the phone (group users) may
+# write that file, and only it. The file appears when rmi4_physical binds.
+ACTION=="add|bind", SUBSYSTEM=="rmi4", DRIVER=="rmi4_physical", \
+  RUN+="/bin/chgrp users /sys%p/tap_to_wake", RUN+="/bin/chmod 0664 /sys%p/tap_to_wake"

@@ -1,0 +1,121 @@
+#!/bin/busybox sh
+# The virtual phones' bootloader. QEMU starts this as its kernel's initramfs;
+# it does what Qualcomm's ABL does on a OnePlus 6T and then hands over to the
+# chosen slot's kernel with kexec:
+#
+#   - picks the active slot from the A/B bits on boot_a and boot_b
+#   - a slot not yet marked successful spends one try; one with none left
+#     (or marked unbootable) is marked unbootable, and the other slot is
+#     started instead if it is marked successful
+#   - checks the boot image's signature against the key built in here, as a
+#     locked phone checks vbmeta, and refuses to start an image it cannot
+#     verify
+#   - appends androidboot.slot_suffix=_a or _b to the kernel command line
+#
+# Development images only: phones have their own bootloader.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /tmp
+
+say() { echo "abl: $*"; }
+
+halt_here() {
+    say "$*"
+    say "no slot can be started; this phone needs a new image"
+    while :; do sleep 3600; done
+}
+
+for m in virtio_pci virtio_mmio virtio_blk; do
+    modprobe "$m" 2>/dev/null
+done
+
+i=0
+until slot info a >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ $i -gt 100 ] && halt_here "no disk with boot_a and boot_b"
+    sleep 0.1
+done
+
+field() { printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+other_of() { if [ "$1" = a ]; then echo b; else echo a; fi; }
+
+ia=$(slot info a)
+ib=$(slot info b)
+if [ "$(field "$ia" active)" = 0 ] && [ "$(field "$ib" active)" = 0 ]; then
+    # Nothing set up yet: ABL makes slot a active with its full seven tries.
+    slot set-bits a 1 3 7 0 0
+    ia=$(slot info a)
+fi
+if [ "$(field "$ib" active)" = 1 ] && { [ "$(field "$ia" active)" = 0 ] \
+        || [ "$(field "$ib" priority)" -gt "$(field "$ia" priority)" ]; }; then
+    s=b
+else
+    s=a
+fi
+
+info=$(slot info "$s")
+if [ "$(field "$info" unbootable)" = 1 ] || \
+   { [ "$(field "$info" successful)" = 0 ] && [ "$(field "$info" tries)" = 0 ]; }; then
+    say "slot $s has no tries left; marking it unbootable"
+    slot set-bits "$s" 0 "$(field "$info" priority)" 0 0 1
+    o=$(other_of "$s")
+    oi=$(slot info "$o")
+    if [ "$(field "$oi" successful)" = 1 ] && [ "$(field "$oi" unbootable)" = 0 ]; then
+        say "falling back to slot $o"
+        slot set-bits "$o" 1 3 "$(field "$oi" tries)" 1 0
+        s=$o
+        info=$(slot info "$s")
+    else
+        halt_here "slot $o is not marked successful either"
+    fi
+elif [ "$(field "$info" successful)" = 0 ]; then
+    left=$(($(field "$info" tries) - 1))
+    say "slot $s is new; $left tries left after this one"
+    slot set-bits "$s" 1 "$(field "$info" priority)" "$left" 0 0
+fi
+
+part=$(slot node "boot_$s") || halt_here "no boot_$s"
+
+# Android boot image, header version 0: sizes in the first page.
+u32() { od -An -tu4 -j "$1" -N4 "$part" | tr -d ' '; }
+magic=$(dd if="$part" bs=8 count=1 2>/dev/null)
+[ "$magic" = "ANDROID!" ] || halt_here "boot_$s holds no boot image"
+ksize=$(u32 8)
+rsize=$(u32 16)
+ssize=$(u32 24)
+page=$(u32 36)
+pages() { echo $((($1 + page - 1) / page)); }
+kpages=$(pages "$ksize")
+rpages=$(pages "$rsize")
+spages=$(pages "$ssize")
+signed=$((page * (1 + kpages + rpages + spages)))
+
+# The signature footer follows the image: "WILDSIG1", the signed length
+# and the signature's length as decimal text, the DER signature at 512.
+foot=$((signed / 4096))
+fmagic=$(dd if="$part" bs=4096 skip="$foot" count=1 2>/dev/null | dd bs=8 count=1 2>/dev/null)
+[ "$fmagic" = "WILDSIG1" ] || halt_here "boot_$s is not signed"
+flen=$(dd if="$part" bs=4096 skip="$foot" count=1 2>/dev/null | dd bs=1 skip=8 count=16 2>/dev/null | tr -dc 0-9 | sed "s/^0*//")
+slen=$(dd if="$part" bs=4096 skip="$foot" count=1 2>/dev/null | dd bs=1 skip=24 count=8 2>/dev/null | tr -dc 0-9 | sed "s/^0*//")
+[ "$flen" = "$signed" ] || halt_here "boot_$s: the signature covers $flen bytes, the image is $signed"
+dd if="$part" bs=4096 skip="$foot" count=1 2>/dev/null | dd bs=1 skip=512 count="$slen" of=/tmp/sig 2>/dev/null
+dd if="$part" bs=4096 count=$((signed / 4096)) of=/tmp/boot.img 2>/dev/null
+openssl dgst -sha256 -verify /etc/wildos-boot.pem -signature /tmp/sig /tmp/boot.img >/dev/null 2>&1 \
+    || halt_here "boot_$s is not signed by this phone's key"
+
+dd if=/tmp/boot.img bs="$page" skip=1 count="$kpages" of=/tmp/kernel 2>/dev/null
+truncate -s "$ksize" /tmp/kernel
+dd if=/tmp/boot.img bs="$page" skip=$((1 + kpages)) count="$rpages" of=/tmp/ramdisk 2>/dev/null
+truncate -s "$rsize" /tmp/ramdisk
+cmdline="$(dd if=/tmp/boot.img bs=1 skip=64 count=512 2>/dev/null | tr -d '\000')$(dd if=/tmp/boot.img bs=1 skip=608 count=1024 2>/dev/null | tr -d '\000')"
+rm -f /tmp/boot.img
+
+say "starting slot $s"
+kexec -l /tmp/kernel --initrd=/tmp/ramdisk --command-line="$cmdline androidboot.slot_suffix=_$s" \
+    || halt_here "the kernel in boot_$s would not load"
+sync
+kexec -e
+halt_here "kexec returned"

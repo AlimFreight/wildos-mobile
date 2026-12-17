@@ -1,0 +1,53 @@
+/* The version nodes of AOSP's frameworks/native/libs/binder/ndk/libbinder_ndk.map.txt,
+ * so the bridge's references carry the versions the phone's library defines,
+ * exactly as a link against that library gives them. */
+LIBBINDER_NDK {
+  global:
+    ABinderProcess_setThreadPoolMaxThreadCount;
+    ABinderProcess_startThreadPool;
+    AIBinder_Class_define;
+    AIBinder_associateClass;
+    AIBinder_decStrong;
+    AIBinder_new;
+    AIBinder_prepareTransaction;
+    AIBinder_transact;
+    AParcel_delete;
+    AParcel_getDataPosition;
+    AParcel_getDataSize;
+    AParcel_readByteArray;
+    AParcel_readInt32;
+    AParcel_readInt64;
+    AParcel_readStatusHeader;
+    AParcel_readStrongBinder;
+    AParcel_setDataPosition;
+    AParcel_writeBool;
+    AParcel_writeByteArray;
+    AParcel_writeFloat;
+    AParcel_writeInt32;
+    AParcel_writeInt32Array;
+    AParcel_writeInt64;
+    AParcel_writeStatusHeader;
+    AParcel_writeString;
+    AParcel_writeStrongBinder;
+    AStatus_delete;
+    AStatus_getServiceSpecificError;
+    AStatus_isOk;
+    AStatus_newOk;
+  local:
+    *;
+};
+
+LIBBINDER_NDK29 {
+} LIBBINDER_NDK;
+
+LIBBINDER_NDK30 {
+  global:
+    AIBinder_markVintfStability;
+    AStatus_deleteDescription;
+    AStatus_getDescription;
+} LIBBINDER_NDK29;
+
+LIBBINDER_NDK31 {
+  global:
+    AServiceManager_waitForService;
+} LIBBINDER_NDK30;

@@ -1,0 +1,4 @@
+# The app runtime's broker, running as the person, writes "apply" here to
+# have vpn-lockdown read their choice again. Anyone may create it; the
+# script trusts nothing in it.
+d /run/wildos-vpn 1733 root root -

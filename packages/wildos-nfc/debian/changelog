@@ -1,0 +1,12 @@
+wildos-nfc (0.1.0) trixie; urgency=medium
+
+  * NFC tags in the session: neard polls only while the phone is unlocked
+    with the screen on and NFC is on in Settings, and starts again once a
+    tag is taken away. A tag with a link, phone number, text message,
+    email address or map location offers to open it in the default app;
+    a Wi-Fi network (WSC or WIFI: text) offers Join through
+    NetworkManager; a contact (vCard) offers Save to contacts through
+    wild-pim and opens it in Contacts; text offers Copy. Nothing happens
+    until the button is pressed, and never while the phone is locked.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 05 Dec 2026 18:00:00 +0000

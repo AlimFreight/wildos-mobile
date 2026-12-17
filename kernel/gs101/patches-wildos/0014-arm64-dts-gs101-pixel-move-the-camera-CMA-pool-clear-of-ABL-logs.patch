@@ -1,0 +1,44 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] arm64: dts: exynos: gs101-pixel: move the camera CMA pool clear of ABL's logs
+
+The CSIS pool sat at 0xd0000000. At 128 MiB it ended at 0xd8000000; grown
+to 256 MiB it runs to 0xe0000000, over the no-map debug regions the
+bootloader adds at boot (header at 0xd8100000, log_kevents, log_s2d,
+log_array_reset, log_array_panic, log_slcdump, log_preslcdump, log_bcm,
+log_itmon, up to 0xdda20000). U-Boot copies those across from ABL's tree,
+so they are not in this file and the gap looked free.
+
+A reusable pool lends its pages to movable allocations until a driver
+claims them, so user pages and page cache landed in those regions, which
+have no linear mapping. The kernel then faults on its own copies: three
+oopses in one boot on 2026-11-26 (copy_page from a COW fault, an ext4
+buffered write, then one that hung the phone), all at linear addresses
+0xffff000059c00000 to 0xffff000059da7000, physical 0xd9c00000 to
+0xd9da7000, inside log_s2d. The CSIS scratch-frame oops in
+dma_alloc_coherent (patch 0013) drew from the same pool.
+
+0x97400000 to 0xb7200000 is plain System RAM on oriole with nothing
+reserved in it, so the pool moves to 0x98000000, 256 MiB, ending at
+0xa8000000. Still below the MFC's 0xd0000000 DMA limit.
+---
+ arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+--- a/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
++++ b/arch/arm64/boot/dts/exynos/google/gs101-pixel-common.dtsi
+@@ -497,13 +497,13 @@
+ 		 * CMA; a fixed reg is deterministic. Base and size are 4 MiB
+ 		 * aligned (CMA_MIN_ALIGNMENT with ARCH_FORCE_MAX_ORDER=10).
+ 		 */
+-		camera_cma: camera-cma@d0000000 {
++		camera_cma: camera-cma@98000000 {
+ 			compatible = "shared-dma-pool";
+ 			reusable;
+ 			/* 2026-09-21: 256 MiB; three cameras, and 128 MiB fragmented into
+ 			 * 29 MiB free with a 25 MiB GN1 frame -> dma_alloc -EBUSY.
+ 			 */
+-			reg = <0x0 0xd0000000 0x10000000>;	/* 256 MiB (was 128) */
++			reg = <0x0 0x98000000 0x10000000>;	/* 256 MiB (was 128) */
+ 		};
+ 	};
+ };

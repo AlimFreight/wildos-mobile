@@ -1,0 +1,25 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: dm: accept a verity status with more fields after the V
+
+Newer kernels (7.2 on the OnePlus 6T) report a healthy dm-verity target as
+"V -", with a field after the state, and RAUC compared the whole string
+with "V", so every verity bundle failed to mount with "Unexpected
+dm-verity status 'V -'". Only the first field says whether the device was
+verified.
+
+--- a/src/dm.c
++++ b/src/dm.c
+@@ -235,7 +235,12 @@
+ 		res = FALSE;
+ 		goto out_remove_dm;
+ 	}
+-	if (g_strcmp0(setup.params, dmstatus_by_dmtype(dm->type)) != 0) {
++	const gchar *expected = dmstatus_by_dmtype(dm->type);
++	gsize len = strlen(expected);
++	gboolean status_ok = len == 0
++	                     ? setup.params[0] == '\0'
++	                     : strncmp(setup.params, expected, len) == 0 && (setup.params[len] == '\0' || setup.params[len] == ' ');
++	if (!status_ok) {
+ 		g_set_error(error,
+ 				G_FILE_ERROR,
+ 				G_FILE_ERROR_FAILED,

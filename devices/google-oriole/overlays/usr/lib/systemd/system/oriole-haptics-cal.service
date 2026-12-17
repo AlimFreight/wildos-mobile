@@ -1,0 +1,9 @@
+# Started by 71-oriole-haptics.rules once the haptics input device exists.
+[Unit]
+Description=Pixel 6 haptics factory calibration
+RequiresMountsFor=/run/oriole/persist
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos/oriole-haptics-cal

@@ -1,0 +1,17 @@
+{{- $architecture := or .architecture "arm64" -}}
+{{- $image := or .image "wildos-mobile-qemu-virt" -}}
+
+# Hands the kernel, initramfs and command line to tools/run-qemu.sh.
+
+architecture: {{ $architecture }}
+
+actions:
+  - action: run
+    description: Write the kernel command line
+    chroot: true
+    script: write-cmdline.sh
+
+  - action: run
+    description: Export kernel, initramfs and command line
+    chroot: false
+    script: export-boot.sh {{ $image }}

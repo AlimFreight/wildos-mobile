@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = purge ] || [ "$1" = remove ]; then
+    systemctl unmask fwupd-refresh.timer >/dev/null 2>&1 || true
+fi
+
+if [ "$1" = remove ]; then
+    # Give Debian's os-release back.
+    if [ -L /usr/lib/os-release ]; then
+        rm -f /usr/lib/os-release
+    fi
+    dpkg-divert --package wildos-mobile-base --remove --rename \
+        --divert /usr/lib/os-release.debian /usr/lib/os-release
+fi
+
+#DEBHELPER#

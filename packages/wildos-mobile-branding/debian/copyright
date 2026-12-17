@@ -1,0 +1,26 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wildos-mobile-branding
+
+Files: *
+Copyright: 2026 Wild OS contributors
+License: GPL-3+
+ On Debian systems the full text is in /usr/share/common-licenses/GPL-3.
+
+Files: fonts/*
+Copyright: 2021 The Albert Sans Project Authors
+License: OFL-1.1
+ See fonts/OFL-AlbertSans.txt. From github.com/google/fonts, commit
+ 869789e84da92782c144d83d69b64cec54905b5f, ofl/albertsans.
+
+Files: wallpapers/lagoon.jpg wallpapers/iris.jpg wallpapers/meadow.jpg
+Copyright: Andrei Castanha
+License: Unsplash
+ From unsplash.com, under the Unsplash licence (unsplash.com/license): free
+ to use, copy, modify and distribute, without asking or crediting. Credited
+ in Settings, Wallpaper and style, About wallpapers.
+
+Files: wallpapers/ember.jpg
+Copyright: unconfirmed
+License: unconfirmed
+ Taken from the Wild OS design canvas for development. Its source and licence
+ must be confirmed before any public release.

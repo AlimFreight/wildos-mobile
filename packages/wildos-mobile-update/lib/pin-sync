@@ -1,0 +1,29 @@
+#!/bin/sh
+# One PIN for the disk and the lock screen (docs/updates.md, "One PIN").
+#
+# On the first start the initramfs leaves the PIN the person chose in
+# /run/wildos/new-pin: it becomes the account's password, so the lock
+# screen takes the same PIN. On every start the data partition has just
+# been opened with the PIN, so the shell gets a token to start unlocked.
+#
+# The token is root's, in a directory only root can write to, so nothing
+# running as the user can make one. The shell only reads it; wild-shell's
+# boot hand-over (wild-boot-handover.service) deletes it once the first
+# shell of this start is on screen, so a shell that restarts later starts
+# locked. This runs once per start.
+set -eu
+user=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' /etc/passwd)
+[ -n "$user" ] || exit 0
+
+if [ -s /run/wildos/new-pin ]; then
+    printf '%s:%s\n' "$user" "$(cat /run/wildos/new-pin)" | chpasswd
+    rm -f /run/wildos/new-pin
+fi
+
+# A disk the chip opened (wild-keyseal) says nothing about who is holding
+# the phone: the shell starts locked and the lock screen PIN is the first
+# unlock, as on Android.
+if [ -b /dev/mapper/data ] && [ ! -e /run/wildos/disk-sealed ]; then
+    install -d -o root -g root -m 0755 /run/wildos
+    install -o root -g root -m 0644 /dev/null /run/wildos/start-unlocked
+fi

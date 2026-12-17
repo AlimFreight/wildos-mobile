@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    # base-files owns /usr/lib/os-release. A diversion keeps its copy on disk
+    # under another name, so base-files upgrades never overwrite the Wild OS
+    # identity (the same approach as the desktop's wildos-base).
+    dpkg-divert --package wildos-mobile-base --add --rename \
+        --divert /usr/lib/os-release.debian /usr/lib/os-release
+    ln -sfn wildos/os-release /usr/lib/os-release
+
+    if [ -d /run/systemd/system ] || [ -d /etc/systemd/system ]; then
+        # fwupd's metadata refresh contacts a remote server on a timer.
+        systemctl mask fwupd-refresh.timer >/dev/null 2>&1 || true
+    fi
+
+    /usr/lib/wildos-mobile/generate-locales
+
+    # Cameras present now take the new rule (root's until the Camera
+    # switch hands them over) without a restart.
+    if [ -d /run/udev ]; then
+        udevadm control --reload >/dev/null 2>&1 || true
+        udevadm trigger --action=change --subsystem-match=video4linux >/dev/null 2>&1 || true
+    fi
+fi
+
+#DEBHELPER#

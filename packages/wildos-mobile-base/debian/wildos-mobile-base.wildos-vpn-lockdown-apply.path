@@ -1,0 +1,9 @@
+[Unit]
+Description=Wild OS VPN lockdown (watch for the person's choice)
+
+[Path]
+PathChanged=/run/wildos-vpn/apply
+Unit=wildos-vpn-lockdown-apply.service
+
+[Install]
+WantedBy=paths.target

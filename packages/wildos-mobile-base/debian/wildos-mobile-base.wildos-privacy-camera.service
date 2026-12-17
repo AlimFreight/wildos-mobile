@@ -1,0 +1,22 @@
+[Unit]
+Description=Camera switch: cameras only for the phone's user while it is on
+Documentation=file:///usr/lib/wildos-mobile/wild-privacy-guard
+After=systemd-udevd.service systemd-logind.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/wildos-mobile/wild-privacy-guard camera
+Restart=always
+RestartSec=1
+RuntimeDirectory=wildos-privacy
+RuntimeDirectoryMode=0755
+# It only reads the user's settings, changes device nodes and stops apps.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_KILL CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

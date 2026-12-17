@@ -1,0 +1,26 @@
+[org.gnome.desktop.interface]
+color-scheme='prefer-dark'
+font-name='Albert Sans 11'
+
+[org.gnome.desktop.session]
+# Android's default: the screen turns off after 30 seconds without a touch.
+idle-delay=uint32 30
+
+[org.gnome.desktop.sound]
+# The Wild OS sounds (data/sounds, made by tools/make-sounds.py), over
+# freedesktop's for anything they do not have.
+theme-name='wildos'
+
+[org.sigxcpu.feedbackd]
+# The shell's haptic events (data/feedbackd/wildos.json, linked into the
+# user's feedbackd themes by wild-session), over the phone's
+# own feedbackd theme.
+theme='wildos'
+
+[org.gnome.settings-daemon.plugins.power]
+# The shell owns the screen's brightness (its slider, idle dimming and, to
+# come, adaptive brightness). gsd-power left in charge of either fought it,
+# and on a phone whose light sensor sits under the panel it chased its own
+# glow, dimming and brightening the screen every second or so.
+ambient-enabled=false
+idle-dim=false

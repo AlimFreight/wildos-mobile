@@ -1,0 +1,33 @@
+#!/bin/sh
+# Loads this phone's factory haptics calibration into the CS40L25A, as the
+# stock vibrator HAL does: persist haptics/cs40l25a.cal holds f0, ReDC and Q
+# ("f0_measured: N" lines), and the driver takes them in f0_stored,
+# redc_stored and q_stored. The device tree only has Google's defaults,
+# which buzz but brake worse. The attributes refuse writes until the DSP
+# firmware is running, so this retries for a minute. After
+# pixel6-mainline-nura (MIT).
+cal=/run/oriole/persist/haptics/cs40l25a.cal
+
+val() { sed -n "s/^$1: *\([0-9][0-9]*\)\$/\1/p" "$cal"; }
+
+f0=$(val f0_measured) redc=$(val redc_measured) q=$(val q_measured)
+if [ -z "$f0" ] || [ -z "$redc" ] || [ -z "$q" ]; then
+    echo "no calibration in $cal, keeping the defaults"
+    exit 0
+fi
+
+i=0
+while [ "$i" -lt 60 ]; do
+    for d in /sys/bus/i2c/drivers/cs40l2x/*-0043/input/input*; do
+        [ -e "$d/f0_stored" ] || continue
+        if echo "$f0" > "$d/f0_stored" && echo "$redc" > "$d/redc_stored" &&
+           echo "$q" > "$d/q_stored"; then
+            echo "loaded f0 $f0, redc $redc, q $q"
+            exit 0
+        fi
+    done 2>/dev/null
+    i=$((i + 1))
+    sleep 1
+done
+echo "timed out writing the calibration" >&2
+exit 1

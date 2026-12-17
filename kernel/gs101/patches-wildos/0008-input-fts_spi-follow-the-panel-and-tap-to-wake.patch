@@ -1,0 +1,311 @@
+From: Wild OS <dev@wildos.invalid>
+Subject: [PATCH] input: fts_spi: follow the panel, and tap to wake
+
+The touch controller scanned at full rate whatever the panel did. It now
+follows the panel (drm_panel_follower, through a "panel" link in the
+device tree). With the panel off and tap_to_wake on (sysfs, the default)
+it scans in active mutual sense (this firmware reports no touches in
+its low power modes, tried on the phone; tap_scan can change it),
+and the driver turns a short tap (down and up within 350 ms) into
+KEY_WAKEUP, with the interrupt as a wake source; no touch reaches the
+input device meanwhile. With tap_to_wake off it stops sensing. Pixel
+phones do the tap detection in the AOC, whose firmware is closed; the
+controller's own gestures stay silent with the panel off, so they are not
+used.
+---
+diff -u a/drivers/input/touchscreen/fts_spi/fts.c b/drivers/input/touchscreen/fts_spi/fts.c
+--- a/drivers/input/touchscreen/fts_spi/fts.c	2026-11-24 14:17:26.616184393 +0000
++++ b/drivers/input/touchscreen/fts_spi/fts.c	2026-11-24 14:17:26.617963144 +0000
+@@ -2278,7 +2278,67 @@
+ 
+ static DEVICE_ATTR(cmd_fifo, (S_IRUGO | S_IWUSR | S_IWGRP), fts_cmdfifo_show,
+ 		   NULL);
++static ssize_t fts_tap_to_wake_show(struct device *dev,
++				    struct device_attribute *attr, char *buf)
++{
++	struct fts_ts_info *info = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%d\n", info->tap_wake);
++}
++
++static ssize_t fts_tap_to_wake_store(struct device *dev,
++				     struct device_attribute *attr,
++				     const char *buf, size_t count)
++{
++	struct fts_ts_info *info = dev_get_drvdata(dev);
++	bool on;
++	int ret = kstrtobool(buf, &on);
++
++	if (ret)
++		return ret;
++	info->tap_wake = on;
++	/* Turned off while waiting for a tap: stop sensing altogether. */
++	if (!on && info->lp_tap)
++		queue_work(info->event_wq, &info->suspend_work);
++	return count;
++}
++static DEVICE_ATTR(tap_to_wake, 0644, fts_tap_to_wake_show,
++		   fts_tap_to_wake_store);
++
++/*
++ * The scan mode and settings bytes sent with the panel off ("03 11":
++ * locked, low power mutual sense). Which mode this firmware reports
++ * touches in is not documented anywhere public; this lets it be found on
++ * the phone without a kernel build per try. Applied at the next panel off.
++ */
++static ssize_t fts_tap_scan_show(struct device *dev,
++				 struct device_attribute *attr, char *buf)
++{
++	struct fts_ts_info *info = dev_get_drvdata(dev);
++
++	return sysfs_emit(buf, "%02x %02x\n", info->tap_scan_mode,
++			  info->tap_scan_settings);
++}
++
++static ssize_t fts_tap_scan_store(struct device *dev,
++				  struct device_attribute *attr,
++				  const char *buf, size_t count)
++{
++	struct fts_ts_info *info = dev_get_drvdata(dev);
++	unsigned int mode, settings;
++
++	if (sscanf(buf, "%x %x", &mode, &settings) != 2 || mode > 0xff ||
++	    settings > 0xff)
++		return -EINVAL;
++	info->tap_scan_mode = mode;
++	info->tap_scan_settings = settings;
++	return count;
++}
++static DEVICE_ATTR(tap_scan, 0644, fts_tap_scan_show, fts_tap_scan_store);
++
+ static struct attribute *fts_attr_group[] = {
++	&dev_attr_tap_to_wake.attr,
++	&dev_attr_tap_scan.attr,
+ 	&dev_attr_fwupdate.attr,
+ 	&dev_attr_appid.attr,
+ 	&dev_attr_mode_active.attr,
+@@ -2361,6 +2421,18 @@
+ 	int x, y, distance, angle, major, minor;
+ 	u8 touchType, eventid;
+ 	const struct fts_hw_platform_data *bdata = fts_info->board;
++	if (info->lp_tap) {
++		/*
++		 * Down: remember when; the lift decides (leave handler).
++		 * Motion events come through here too and must not restart
++		 * the clock, or a long touch that moves would look short.
++		 */
++		if (!info->lp_down) {
++			info->lp_down_at = ktime_get();
++			info->lp_down = true;
++		}
++		return;
++	}
+ 	if (!info->resume_bit)
+ 		goto no_report;
+ 	if (info->sensor_sleep) {
+@@ -2479,6 +2551,16 @@
+ 	touchType = event[1] & 0x0F;
+ 	touchId = (event[1] & 0xF0) >> 4;
+ 
++	if (info->lp_tap) {
++		if (info->lp_down && !info->wake_sent &&
++		    ktime_ms_delta(ktime_get(), info->lp_down_at) < 350) {
++			info->wake_sent = true;
++			fts_input_report_key(info, KEY_WAKEUP);
++		}
++		info->lp_down = false;
++		return;
++	}
++
+ 	input_mt_slot(info->input_dev, touchId);
+ 	switch (touchType) {
+ 	case TOUCH_TYPE_FINGER:
+@@ -2815,6 +2897,12 @@
+ 	case EVT_TYPE_USER_OVAL:
+ 		fts_oval_event_handler(info, event);
+ 		break;
++	case EVT_TYPE_USER_GESTURE:
++		if (info->lp_tap && !info->wake_sent) {
++			info->wake_sent = true;
++			fts_input_report_key(info, KEY_WAKEUP);
++		}
++		break;
+ 	default:
+ 		logError(
+ 			1,
+@@ -3630,6 +3718,23 @@
+ 		setSystemResetedDown(0);
+ 		break;
+ 
++	case 2: {
++		/*
++		 * Locked low power mutual sense still reports ordinary touches,
++		 * which the driver classifies as a tap (Pixel's AOC leaves the
++		 * controller in this scan; its firmware gestures are never used
++		 * and stay silent here). Google's library writes FA 20 before
++		 * its scan mode commands; ours did not.
++		 */
++		u8 hwreg[7] = { FTS_CMD_HW_REG_W, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00 };
++
++		logError(1, "%s %s: Screen OFF, low power scan, tap to wake\n",
++			 tag, __func__);
++		res |= fts_write_dma_safe(hwreg, sizeof(hwreg));
++		res |= setScanMode(info->tap_scan_mode, info->tap_scan_settings);
++		break;
++	}
++
+ 	case 1:
+ 		logError(1, "%s %s: Screen ON... \n", tag, __func__);
+ 		settings[0] = 0x01;
+@@ -3664,6 +3769,9 @@
+ 
+ 	if (!info->probe_ok)
+ 		return;
++	if (info->lp_tap)
++		disable_irq_wake(info->client->irq);
++	info->lp_tap = false;
+ 
+ 	pm_stay_awake(info->dev);
+ 	if (info->tp_pm_suspend) {
+@@ -3713,6 +3821,9 @@
+ 
+ 	if (!info->probe_ok)
+ 		return;
++	if (info->lp_tap)
++		disable_irq_wake(info->client->irq);
++	info->lp_tap = false;
+ 
+ 	pm_stay_awake(info->dev);
+ 
+@@ -3744,6 +3855,59 @@
+ 	pm_relax(info->dev);
+ }
+ 
++/*
++ * Panel off with tap to wake: the controller keeps its interrupt but scans
++ * in low power, and the first touch reports KEY_WAKEUP (the pointer handler
++ * drops the touch itself), so the shell can turn the screen on to the lock
++ * screen without the tap landing on anything.
++ */
++static void fts_lp_work(struct work_struct *work)
++{
++	struct fts_ts_info *info = container_of(work, struct fts_ts_info,
++						lp_work);
++
++	if (!info->probe_ok)
++		return;
++
++	pm_stay_awake(info->dev);
++	fts_disableInterrupt();
++	release_all_touches(info);
++	info->resume_bit = 2;
++	fts_mode_handler(info, 0);
++	info->wake_sent = false;
++	info->lp_down = false;
++	info->lp_tap = true;
++	info->sensor_sleep = false;
++	fts_enableInterrupt();
++	/* The tap must also wake the phone out of suspend. */
++	enable_irq_wake(info->client->irq);
++	pm_relax(info->dev);
++}
++
++static int fts_panel_prepared(struct drm_panel_follower *follower)
++{
++	struct fts_ts_info *info = container_of(follower, struct fts_ts_info,
++						panel_follower);
++
++	queue_work(info->event_wq, &info->resume_work);
++	return 0;
++}
++
++static int fts_panel_unpreparing(struct drm_panel_follower *follower)
++{
++	struct fts_ts_info *info = container_of(follower, struct fts_ts_info,
++						panel_follower);
++
++	queue_work(info->event_wq,
++		   info->tap_wake ? &info->lp_work : &info->suspend_work);
++	return 0;
++}
++
++static const struct drm_panel_follower_funcs fts_panel_follower_funcs = {
++	.panel_prepared = fts_panel_prepared,
++	.panel_unpreparing = fts_panel_unpreparing,
++};
++
+ /**
+  * From the name of the power regulator get/put the actual regulator structs (copying their references into fts_ts_info variable)
+  * @param info pointer to fts_ts_info which contains info about the device and its hw setup
+@@ -4798,6 +4962,12 @@
+ 
+ 	INIT_WORK(&info->resume_work, fts_resume_work);
+ 	INIT_WORK(&info->suspend_work, fts_suspend_work);
++	INIT_WORK(&info->lp_work, fts_lp_work);
++	info->tap_wake = true;
++	/* Active mutual sense: the only scan this firmware reports
++	 * touches in with the panel off (tried on the phone). */
++	info->tap_scan_mode = SCAN_MODE_ACTIVE;
++	info->tap_scan_settings = 0x01;
+ 	INIT_WORK(&info->sleep_work, fts_ts_sleep_work);
+ 	init_completion(&info->tp_reset_completion);
+ 
+@@ -4825,6 +4995,7 @@
+ 	__set_bit(EV_ABS, info->input_dev->evbit);
+ 	__set_bit(BTN_TOUCH, info->input_dev->keybit);
+ 	__set_bit(BTN_TOOL_FINGER, info->input_dev->keybit);
++	__set_bit(KEY_WAKEUP, info->input_dev->keybit);
+ 	/*__set_bit(BTN_TOOL_PEN, info->input_dev->keybit);*/
+ 
+ 	input_mt_init_slots(info->input_dev, TOUCH_ID_MAX, INPUT_MT_DIRECT);
+@@ -5018,6 +5189,19 @@
+ #endif
+ 	info->probe_ok = true;
+ 
++	/*
++	 * Follow the panel's power, so the controller sleeps (or waits for a
++	 * tap) whenever the panel is off. Without a "panel" link in the
++	 * device tree it stays on, as before.
++	 */
++	if (drm_is_panel_follower(&client->dev)) {
++		info->panel_follower.funcs = &fts_panel_follower_funcs;
++		error = devm_drm_panel_add_follower(&client->dev,
++						    &info->panel_follower);
++		if (error)
++			logError(1, "%s panel follower failed: %d\n", tag, error);
++	}
++
+ 	logError(1, "%s Probe Finished! \n", tag);
+ 	return OK;
+ ProbeErrorExit_8:
+diff -u a/drivers/input/touchscreen/fts_spi/fts.h b/drivers/input/touchscreen/fts_spi/fts.h
+--- a/drivers/input/touchscreen/fts_spi/fts.h	2026-11-24 14:17:26.617108660 +0000
++++ b/drivers/input/touchscreen/fts_spi/fts.h	2026-11-24 14:17:26.618085759 +0000
+@@ -42,6 +42,7 @@
+ #include <linux/pm_qos.h>
+ #include <linux/sched.h>
+ #include <uapi/linux/sched/types.h>
++#include <drm/drm_panel.h>
+ 
+ /****************** CONFIGURATION SECTION ******************/
+ /** @defgroup conf_section	 Driver Configuration Section
+@@ -296,6 +297,19 @@
+ 	struct regulator *avdd_reg;
+ 
+ 	int resume_bit;
++	/*
++	 * Tap to wake: while the panel is off the controller scans in low
++	 * power and the first touch reports KEY_WAKEUP instead of a touch.
++	 */
++	struct drm_panel_follower panel_follower;
++	struct work_struct lp_work;
++	bool tap_wake;
++	bool lp_tap;
++	bool wake_sent;
++	bool lp_down;
++	ktime_t lp_down_at;
++	u8 tap_scan_mode;
++	u8 tap_scan_settings;
+ 	int fwupdate_stat;
+ 
+ 	bool sensor_sleep;

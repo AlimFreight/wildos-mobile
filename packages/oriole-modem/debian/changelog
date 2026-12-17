@@ -1,0 +1,34 @@
+oriole-modem (0.2-3) trixie; urgency=medium
+
+  * The modem starts with the phone: oriole-modem-cp is enabled at boot,
+    now that wild-cbd keeps the CP up and ModemManager registers and
+    passes data over it (EE LTE, 17 Dec).
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 17 Dec 2026 13:15:00 +0000
+
+oriole-modem (0.2-2) trixie; urgency=medium
+
+  * The handover block in the layout this modem reads (version 1), with
+    the board and IMEIs from the bootloader's device tree and cpsig from
+    persist: the modem stays up and ModemManager finds it.
+  * wild-cbd crash-reason prints why a crashed modem stopped.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:51:08 +0000
+
+oriole-modem (0.2-1) trixie; urgency=medium
+
+  * wild-cbd, our own CP boot daemon, replaces tinycbd, which has no
+    licence. It follows Samsung's Apache 2.0 cpboot_v3 for the boot
+    download and cpif for the ioctls, in the order the stock firmware
+    uses on this phone. Nothing is fetched at build time any more.
+  * The handover block comes from /usr/lib/oriole-modem/handover.conf.
+
+ -- Wild OS <dev@wildos.invalid>  Thu, 10 Dec 2026 11:07:01 +0000
+
+oriole-modem (0.1-1) trixie; urgency=medium
+
+  * The Pixel 6 modem bring-up from pixel6-mainline-nura's oriole-modem 0.1
+    r3: tinycbd (fetched, with its IMEI and cpsha handover patch), rfsd,
+    the read-only mounts and the Shannon plugin settings.
+
+ -- Wild OS <dev@wildos.invalid>  Wed, 02 Dec 2026 13:05:00 +0000

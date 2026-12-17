@@ -1,0 +1,5 @@
+# System suspend with the UFS link in hibern8 (spm_lvl 3, the default) fails
+# on resume on the Pixel 6: "hibern8 exit failed", and the root filesystem
+# is on that link. Level 2 sleeps the device and keeps the link active,
+# which resumed cleanly in a pm_test=devices run (2026-11-24).
+ACTION=="add|bind", SUBSYSTEM=="platform", KERNEL=="14700000.ufs", ATTR{spm_lvl}="2"

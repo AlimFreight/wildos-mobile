@@ -1,0 +1,4 @@
+[portal]
+DBusName=org.wildos.Shell.Portal
+Interfaces=org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.Inhibit
+UseIn=wild

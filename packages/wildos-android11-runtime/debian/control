@@ -1,0 +1,21 @@
+Source: wildos-android11-runtime
+Section: libs
+Priority: optional
+Maintainer: Wild OS <dev@wildos.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: wildos-android11-runtime
+Architecture: arm64
+Depends: ${misc:Depends}
+Description: Android 11's bionic runtime for the OnePlus 6T's fingerprint sandbox
+ The bionic linker and C library, the AOSP system libraries and ICU that
+ the OnePlus 6T's Android 11 vendor libraries were built against, taken
+ from Google's AOSP generic system image (RP1A.200720.009) when the
+ package is built. wildos-fingerprint's first start on a 6T puts them
+ beside OnePlus's own files from the phone's vendor partition. Nothing on
+ the host links against them: they run only inside that sandbox.
+ .
+ All of it is AOSP open source; no Google or OnePlus proprietary file is
+ included.

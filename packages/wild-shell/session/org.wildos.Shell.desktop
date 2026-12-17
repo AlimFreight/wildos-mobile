@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Wild OS shell
+Comment=The Wild OS phone shell
+Exec=/usr/libexec/wild-shell
+NoDisplay=true
+X-GNOME-AutoRestart=false
+X-GNOME-HiddenUnderSystemd=true

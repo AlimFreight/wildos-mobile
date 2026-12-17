@@ -1,0 +1,3 @@
+# What the CoMaps engine's static libraries link against on the phone.
+libfreetype-dev libharfbuzz-dev libicu-dev libssl-dev zlib1g-dev
+libgles-dev libegl-dev qt6-svg-dev

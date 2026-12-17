@@ -1,0 +1,12 @@
+# fixes from upstream
+src-context-fix-library-reinitialization.patch
+src-signature-fix-compatibility-with-OpenSSL-3.5-for.patch
+
+# local adaptions for Debian
+disable-network-tests.patch
+install-wrapper-to-pkgdatadir.patch
+
+# CVE backports
+0001-src-signature-protect-against-integer-overflows-with.patch
+0002-src-signature-reject-plain-bundles-with-payload-exce.patch
+0100-dm-accept-verity-status-with-more-fields.patch

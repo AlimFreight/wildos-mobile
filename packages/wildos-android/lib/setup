@@ -1,0 +1,476 @@
+#!/usr/bin/python3
+"""Puts Android (Waydroid's LineageOS 20 images) on the phone and takes it
+off again, for "Android apps" in the Store (docs/android-apps.md).
+
+    setup status                 one line of JSON: what is on the phone
+    setup install [--stdin-cancel]
+                                 download, check and unpack the images, then
+                                 `waydroid init`; progress as JSON lines
+    setup remove                 stop Android, then delete the images,
+                                 Android's data and every Android app
+
+install and remove run as root, only through pkexec with the
+org.wildos.android.setup polkit action; status needs no rights.
+
+Waydroid itself is not fetched: the wildos-android package depends on it,
+so it is on the phone whenever this is. The system extension that is to
+bring both onto phones without them is not built yet.
+
+install downloads the images itself instead of leaving that to
+`waydroid init`, which starts the whole 1 GB again after a cancel or a
+dropped connection; here it carries on from where it stopped. Each zip is
+checked against the SHA-256 Waydroid's channel publishes for it, as
+waydroid does, and waydroid.cfg is then written as `waydroid init` leaves
+it after its own download, so init finds the images current and only
+sets up.
+
+With --stdin-cancel, install stops when standard input closes: pkexec runs
+it as root, so the Store cannot signal it, but it can close the pipe.
+"""
+import configparser
+import ctypes
+import hashlib
+import json
+import os
+import platform
+import pwd
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+WORK = "/var/lib/waydroid"
+IMAGES = WORK + "/images"
+CACHE = WORK + "/cache_http"
+PLAN = CACHE + "/wildos-plan.json"
+CFG = WORK + "/waydroid.cfg"
+CHANNELS_CFG = "/usr/share/waydroid-extra/channels.cfg"
+USER_AGENT = "wildos-android"
+CANCELLED = 130
+
+cancel = threading.Event()
+
+
+def say(**fields):
+    print(json.dumps(fields), flush=True)
+
+
+def die(message, code=2):
+    print(message, file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def check_cancel(child=None):
+    if cancel.is_set():
+        if child is not None:
+            child.terminate()
+            try:
+                child.wait(20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+        sys.exit(CANCELLED)
+
+
+def watch_stdin():
+    def run():
+        try:
+            while sys.stdin.buffer.read(4096):
+                pass
+        except OSError:
+            pass
+        cancel.set()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def file_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            check_cancel()
+            block = f.read(1 << 20)
+            if not block:
+                return h.hexdigest()
+            h.update(block)
+
+
+def fetch_json(url):
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=30) as r:
+        return json.load(r)
+
+
+# The architecture and channel URLs as waydroid 1.6.3 works them out
+# (tools/helpers/arch.py, setup_config in tools/actions/initializer.py).
+# They must match exactly: init fetches the images again when the channel
+# in waydroid.cfg is not the one it would pick.
+def waydroid_arch():
+    arch = {"aarch64": "arm64", "x86_64": "x86_64", "i686": "x86",
+            "armv7l": "arm", "armv8l": "arm"}.get(platform.machine())
+    if arch is None:
+        die("Android apps do not run on this processor.")
+    if arch == "arm64":
+        if platform.architecture()[0] == "32bit":
+            return "arm"
+        # The kernel has no 32-bit compat (docs/decisions.md D51 to D55),
+        # so waydroid asks for the arm64_only images.
+        personality = ctypes.CDLL(None).personality
+        personality.restype = ctypes.c_int
+        personality.argtypes = [ctypes.c_ulong]
+        old = personality(0x0008)
+        if old == -1:
+            return "arm64_only"
+        personality(old)
+    return arch
+
+
+def host_prop(name):
+    if shutil.which("getprop") is None:
+        return ""
+    return subprocess.run(["getprop", name], stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def vendor_types():
+    types = [host_prop("ro.product.device")]
+    vndk = host_prop("ro.vndk.version")
+    kind = "MAINLINE"
+    if vndk:
+        v = int(vndk)
+        if v > 19:
+            halium = v - 19 - (1 if v > 31 else 0)
+            kind = "HALIUM_%d" % halium + ("L" if v == 32 else "")
+    return types + [kind]
+
+
+def make_plan():
+    channels = configparser.ConfigParser()
+    channels.read(CHANNELS_CFG)
+    c = channels["channels"] if "channels" in channels else {}
+    system_channel = c.get("system_channel", "https://ota.waydro.id/system")
+    vendor_channel = c.get("vendor_channel", "https://ota.waydro.id/vendor")
+    rom_type = c.get("rom_type", "lineage")
+    system_type = c.get("system_type", "VANILLA")
+    arch = waydroid_arch()
+
+    system_ota = "%s/%s/waydroid_%s/%s.json" % (system_channel, rom_type, arch, system_type)
+    try:
+        system = fetch_json(system_ota)["response"][0]
+    except (OSError, ValueError, KeyError, IndexError) as e:
+        die("Could not reach Waydroid's image server (%s). Check the connection and try again." % e)
+    vendor = None
+    for kind in vendor_types():
+        vendor_ota = "%s/waydroid_%s/%s.json" % (vendor_channel, arch, kind.replace(" ", "_"))
+        try:
+            vendor = fetch_json(vendor_ota)["response"][0]
+            break
+        except (OSError, ValueError, KeyError, IndexError):
+            continue
+    if vendor is None:
+        die("Waydroid's image server has no vendor image for this phone.")
+
+    def image(entry, ota):
+        return {"url": entry["url"], "sha256": entry["id"], "size": int(entry["size"]),
+                "datetime": int(entry["datetime"]), "filename": entry["filename"], "ota": ota}
+    return {"system": image(system, system_ota), "vendor": image(vendor, vendor_ota)}
+
+
+def done_stamp(kind):
+    return "%s/wildos-%s.done" % (CACHE, kind)
+
+
+def image_done(kind, image):
+    try:
+        with open(done_stamp(kind)) as f:
+            done = f.read().strip() == image["sha256"]
+    except OSError:
+        return False
+    return done and os.path.isfile("%s/%s.img" % (IMAGES, kind))
+
+
+def zip_path(image):
+    return "%s/wildos-%s.zip" % (CACHE, image["sha256"])
+
+
+def download(image, before, total):
+    """Into zip_path(image).part, carrying on from what is there."""
+    final = zip_path(image)
+    if file_size(final) == image["size"]:
+        return final
+    part = final + ".part"
+    failures = 0
+    last = 0.0
+    while True:
+        have = file_size(part)
+        if have > image["size"]:
+            os.remove(part)
+            have = 0
+        if have == image["size"]:
+            break
+        headers = {"User-Agent": USER_AGENT}
+        if have:
+            headers["Range"] = "bytes=%d-" % have
+        try:
+            request = urllib.request.Request(image["url"], headers=headers)
+            with urllib.request.urlopen(request, timeout=60) as r:
+                # A mirror that ignores the range sends it all again.
+                if have and r.status != 206:
+                    have = 0
+                with open(part, "ab" if have else "wb") as out:
+                    while True:
+                        check_cancel()
+                        block = r.read(1 << 20)
+                        if not block:
+                            break
+                        out.write(block)
+                        have += len(block)
+                        failures = 0
+                        now = time.monotonic()
+                        if now - last >= 0.5:
+                            last = now
+                            say(stage="download", done=before + have, total=total)
+        except (OSError, urllib.error.URLError) as e:
+            failures += 1
+            if failures > 5:
+                die("The download stopped (%s). Get carries on from %d MB next time."
+                    % (e, (before + have) // 1000000))
+            time.sleep(2 * failures)
+    say(stage="download", done=before + have, total=total)
+    os.replace(part, final)
+    return final
+
+
+def extract(kind, image, zpath):
+    say(stage="verify")
+    if sha256_file(zpath) != image["sha256"]:
+        os.remove(zpath)
+        die("The Android download was damaged, so it was deleted. Try again.")
+    with zipfile.ZipFile(zpath) as z:
+        members = [m for m in z.infolist() if not m.is_dir()]
+        if "%s.img" % kind not in [os.path.basename(m.filename) for m in members]:
+            die("The Android download did not hold %s.img." % kind)
+        need = sum(m.file_size for m in members) + (64 << 20)
+        if shutil.disk_usage(WORK).free < need:
+            die("Not enough space to unpack Android: %.1f GB free is needed." % (need / 1e9))
+        say(stage="extract")
+        os.makedirs(IMAGES, exist_ok=True)
+        for m in members:
+            name = os.path.basename(m.filename)
+            if not name.endswith(".img"):
+                continue
+            # Unpacked beside the image and renamed over it, so a stop part
+            # way never leaves half an image that looks whole.
+            tmp = "%s/.%s.new" % (IMAGES, name)
+            with z.open(m) as src, open(tmp, "wb") as dst:
+                while True:
+                    check_cancel()
+                    block = src.read(1 << 20)
+                    if not block:
+                        break
+                    dst.write(block)
+            os.replace(tmp, "%s/%s" % (IMAGES, name))
+    with open(done_stamp(kind), "w") as f:
+        f.write(image["sha256"] + "\n")
+    os.remove(zpath)
+
+
+def write_config(plan):
+    cfg = configparser.ConfigParser()
+    cfg.read(CFG)
+    if "waydroid" not in cfg:
+        cfg["waydroid"] = {}
+    w = cfg["waydroid"]
+    w["images_path"] = IMAGES
+    w["system_ota"] = plan["system"]["ota"]
+    w["vendor_ota"] = plan["vendor"]["ota"]
+    w["system_datetime"] = str(plan["system"]["datetime"])
+    w["vendor_datetime"] = str(plan["vendor"]["datetime"])
+    with open(CFG, "w") as f:
+        cfg.write(f)
+
+
+def install():
+    if shutil.which("waydroid") is None:
+        die("Waydroid is not on this phone, so Android apps cannot be set up yet.", 3)
+    say(stage="check")
+    os.makedirs(CACHE, exist_ok=True)
+    plan = make_plan()
+    with open(PLAN, "w") as f:
+        json.dump(plan, f)
+
+    kinds = [k for k in ("system", "vendor") if not image_done(k, plan[k])]
+    total = sum(plan[k]["size"] for k in kinds)
+    left = sum(plan[k]["size"] - max(file_size(zip_path(plan[k]) + ".part"), file_size(zip_path(plan[k])))
+               for k in kinds)
+    if shutil.disk_usage(WORK).free < left + (256 << 20):
+        die("Not enough space for Android: %.1f GB free is needed to download it." % ((left + (256 << 20)) / 1e9))
+
+    before = 0
+    zips = {}
+    for k in kinds:
+        zips[k] = download(plan[k], before, total)
+        before += plan[k]["size"]
+    for k in kinds:
+        extract(k, plan[k], zips[k])
+
+    write_config(plan)
+    say(stage="init")
+    child = subprocess.Popen(["waydroid", "init"], stdout=sys.stderr, stderr=sys.stderr)
+    while child.poll() is None:
+        check_cancel(child)
+        time.sleep(0.5)
+    if child.returncode != 0:
+        die("Android could not be set up (waydroid init failed).")
+    # Restarted so the props hook (wildos.conf) runs on the new images.
+    subprocess.run(["systemctl", "enable", "waydroid-container.service"], check=False)
+    subprocess.run(["systemctl", "restart", "waydroid-container.service"], check=False)
+    os.remove(PLAN)
+    say(stage="done")
+
+
+def mounts_under(path):
+    found = []
+    with open("/proc/self/mountinfo") as f:
+        for line in f:
+            point = line.split()[4].encode().decode("unicode_escape")
+            if point == path or point.startswith(path + "/"):
+                found.append(point)
+    return sorted(found, key=len, reverse=True)
+
+
+def open_dir(parent_fd, name):
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+
+
+def clean_home(uid):
+    """Android's data and launchers in the person's home. Opened a folder
+    at a time without following links, since the home is theirs to point
+    anywhere and this runs as root."""
+    try:
+        home = pwd.getpwuid(uid).pw_dir
+        home_fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (KeyError, OSError):
+        return
+    try:
+        local = open_dir(home_fd, ".local")
+        share = open_dir(local, "share")
+        os.close(local)
+    except OSError:
+        os.close(home_fd)
+        return
+    try:
+        shutil.rmtree("waydroid", dir_fd=share)
+    except FileNotFoundError:
+        pass
+    try:
+        apps = open_dir(share, "applications")
+        for name in os.listdir(apps):
+            if name.startswith("waydroid.") and name.endswith(".desktop"):
+                os.unlink(name, dir_fd=apps)
+        os.close(apps)
+    except OSError:
+        pass
+    os.close(share)
+    try:
+        cache = open_dir(home_fd, ".cache")
+        shutil.rmtree("wildos-android", dir_fd=cache)
+        os.close(cache)
+    except OSError:
+        pass
+    os.close(home_fd)
+
+
+def remove():
+    say(stage="stop")
+    uid = int(os.environ.get("PKEXEC_UID", "-1"))
+    if uid >= 0:
+        try:
+            user = pwd.getpwuid(uid).pw_name
+            subprocess.run(["systemctl", "--user", "--machine=%s@.host" % user, "stop",
+                            "wildos-android.service"], check=False, timeout=30)
+        except (KeyError, subprocess.TimeoutExpired):
+            pass
+    subprocess.run(["systemctl", "disable", "--now", "waydroid-container.service"], check=False)
+    for point in mounts_under(WORK):
+        if subprocess.run(["umount", point]).returncode != 0:
+            subprocess.run(["umount", "-l", point], check=False)
+    if mounts_under(WORK):
+        die("Android is still in use, so it was not removed. Restart the phone and try again.")
+    say(stage="delete")
+    shutil.rmtree(WORK, ignore_errors=True)
+    if os.path.exists(WORK):
+        die("Some of Android could not be deleted from %s." % WORK)
+    if uid >= 0:
+        clean_home(uid)
+    say(stage="done")
+
+
+def tree_size(path):
+    total = 0
+    for root, _, files in os.walk(path, onerror=lambda e: None):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def status():
+    images = all(os.path.isfile("%s/%s.img" % (IMAGES, k)) for k in ("system", "vendor"))
+    ready = images and os.path.isfile(CFG) and os.path.isdir(WORK + "/rootfs") \
+        and not os.path.exists(PLAN)
+    total = partial = 0
+    try:
+        with open(PLAN) as f:
+            plan = json.load(f)
+        for k in ("system", "vendor"):
+            total += plan[k]["size"]
+            if image_done(k, plan[k]):
+                partial += plan[k]["size"]
+            else:
+                z = zip_path(plan[k])
+                partial += max(file_size(z), file_size(z + ".part"))
+    except (OSError, ValueError, KeyError):
+        pass
+    print(json.dumps({
+        "waydroid": shutil.which("waydroid") is not None,
+        "images": images,
+        "ready": ready,
+        "downloadBytes": total,
+        "partialBytes": partial,
+        "diskBytes": tree_size(IMAGES) if images else 0,
+    }))
+
+
+def main():
+    args = sys.argv[1:]
+    action = args[0] if args else ""
+    options = args[1:]
+    if action == "status" and not options:
+        status()
+    elif action == "install" and options in ([], ["--stdin-cancel"]):
+        if os.geteuid() != 0:
+            die("install runs as root, through pkexec.")
+        if options:
+            watch_stdin()
+        install()
+    elif action == "remove" and not options:
+        if os.geteuid() != 0:
+            die("remove runs as root, through pkexec.")
+        remove()
+    else:
+        die("usage: setup status | install [--stdin-cancel] | remove")
+
+
+if __name__ == "__main__":
+    main()
