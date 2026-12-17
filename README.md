@@ -1,3 +1,15 @@
+<p align="center">
+  <img src="docs/readme/banner.png" alt="Wild OS Mobile: a lock screen and a home screen on two phones" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://wildos.io">Website</a> ·
+  <a href="https://wildos.io/install/">Install</a> ·
+  <a href="https://github.com/wildorigins/wildos-mobile/releases">Releases</a> ·
+  <a href="docs/">Docs</a> ·
+  <a href="https://github.com/wildorigins/wildos">Wild OS for PCs</a>
+</p>
+
 # Wild OS Mobile
 
 A private, touch-first Linux phone system from the makers of
@@ -6,7 +18,9 @@ hardened base, our own shell and apps, and signed A/B updates that go back by
 themselves if a new version doesn't start. No accounts, no telemetry, nothing
 phones home.
 
-**It's an alpha.** It runs well enough to try, and it will have rough edges.
+> [!IMPORTANT]
+> It's an alpha. It runs well enough to try, and it will have rough edges.
+> Installing wipes the phone.
 
 ## Phones
 
@@ -22,6 +36,88 @@ Pixel 6 Pro and Pixel 6a look alike but can't run this release.
 Releases are on the [Releases](https://github.com/wildorigins/wildos-mobile/releases)
 page and at `https://dl.wildos.io/mobile/<phone>/`. Each one is signed, and
 an installed phone updates itself from there.
+
+## Using it
+
+<p align="center">
+  <img src="docs/readme/everyday.png" alt="The lock screen, the home screen, quick controls with notifications, and Settings" width="100%">
+</p>
+
+Swipe up on the lock screen and type your PIN. On the home bar, swipe up for
+home and hold for recent apps. Pull down from the top left for notifications
+and from the top right for quick controls. Settings has a search box at
+the top.
+
+The shell, the compositor and the keyboard are our own.
+
+## Setting it up, and the Store
+
+<p align="center">
+  <img src="docs/readme/setup-store.png" alt="The first screen of setup, setting a PIN, Wi-Fi, and the Store" width="100%">
+</p>
+
+The first start asks for a language, a network and a PIN. Apps come from our own Store. Each one is built from
+its source at an exact commit, tested on Wild OS and signed, and the listing
+says what the app can use before you install it. There is no Flatpak on the
+phone. Android apps are an optional install from the Store, through Waydroid.
+
+These screens are from the design boards the shell is built to.
+
+## Apps
+
+<p align="center">
+  <img src="docs/readme/apps.png" alt="Tellygram, Terminal, VPN and Authenticator" width="100%">
+</p>
+
+These four are screenshots of the current build.
+
+| App | What it is |
+|-----|------------|
+| Tellygram | A Telegram client |
+| Zignal | A client for the Signal network |
+| Reel | YouTube without an account |
+| Encore | YouTube Music without an account |
+| Maps | Offline OpenStreetMap maps |
+| Browser | A web browser with ad and tracker blocking built in |
+| Terminal | bash and ssh, inside the app's own sandbox, with no root |
+| VPN | Riseup, or any WireGuard or OpenVPN file |
+| Authenticator | Sign-in codes, kept in an encrypted vault, with no network access |
+| Voice Memos | Recordings |
+| Calculator | A calculator |
+
+Phone, Messages, Contacts, Camera, Photos, Files, Clock and Settings are part
+of the system. Each Store app asks for the microphone, camera or location the
+first time it needs them, and [apps/README.md](apps/README.md) lists what every
+app is allowed to use.
+
+## Privacy and security
+
+The base is hardened with Kicksecure's security packages, AppArmor and
+hardened_malloc in the services that face the network. The firewall turns away
+incoming connections, USB data is blocked while the phone is locked, each
+Wi-Fi network sees a different private address, and nothing pings a server in
+the background. The phone's storage is encrypted with LUKS2 and argon2id.
+
+What it doesn't do: most Linux-capable phones can't relock their bootloader
+with custom keys, so there is no verified boot, and Wild OS Mobile leaves the
+bootloader unlocked. Someone with the phone in their hands could tamper with it
+below the system. It is hardened and private, and it is not GrapheneOS.
+[docs/threat-model.md](docs/threat-model.md) has the honest current state.
+
+## Updates
+
+The system is read-only and arrives as one signed image, checked block by block
+as it starts. An update is written to the other of two slots while you use the
+phone and runs from the next restart. If it doesn't start properly, the phone
+goes back to the version before by itself, and your files and settings are
+kept apart from the system either way. Apps update through the Store.
+[docs/updates.md](docs/updates.md) explains it in full.
+
+## With a Wild OS PC
+
+Phone link, which is experimental, pairs the phone with a Wild OS PC without a
+cable and shows its battery, newest text and missed calls in a widget on the
+PC.
 
 ## Building
 

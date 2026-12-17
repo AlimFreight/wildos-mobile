@@ -7,13 +7,13 @@ file says how the repo turns it into images.
 
 | Layer | Source | Where it lives here |
 |-------|--------|---------------------|
-| Kernel | Debian `linux-image-arm64` on QEMU, Mobian mainline kernels on phones | `devices/<device>/` |
+| Kernel | Debian `linux-image-arm64` on QEMU; on phones our builds of mainline kernels (sdm845 for the OnePlus 6T, gs101 for the Pixel 6) | `kernel/`, `devices/<device>/` |
 | Base system | Debian Trixie + Mobian archive | `image/rootfs.yaml` |
 | Hardening | Kicksecure packages + our defaults | `packages/wildos-mobile-base/` (M2) |
 | Boot and unlock | Plymouth theme + initramfs unlock | `packages/wildos-mobile-branding/` (M3) |
-| Display server | Phoc, upstream | Mobian archive |
-| Shell | wild-shell, Qt 6 / QML on Phoc | `packages/wild-shell/` (M4) |
-| Apps | Flatpak + portals | `flatpak/`, `packages/wild-apps/` |
+| Display server | wild-compositor, our fork of Phoc with the shell's window controls | `packages/wild-compositor/` |
+| Shell | wild-shell, Qt 6 / QML on wild-compositor | `packages/wild-shell/` |
+| Apps | Wild OS platform apps from the Store, run sandboxed by the wild-apps runtime (bubblewrap + portals); no Flatpak | `apps/`, `packages/wild-store/`, `packages/wild-apps/` |
 
 ## Image build
 
