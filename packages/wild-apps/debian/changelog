@@ -1,3 +1,12 @@
+wild-apps (0.5.10) trixie; urgency=medium
+
+  * The Store has Wild OS's apps on a new phone: the Wild OS repository
+    (dl.wildos.io/mobile/apps/arm64) and its root key ship with the
+    system. Before, only phones given the development repository by hand
+    had any apps to show.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 16:00:00 +0000
+
 wild-apps (0.5.9) trixie; urgency=medium
 
   * Apps may rely on Albert Sans (wildos-mobile-branding), the system font,

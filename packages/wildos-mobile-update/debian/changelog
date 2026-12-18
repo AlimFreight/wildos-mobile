@@ -1,3 +1,20 @@
+wildos-mobile-update (0.1.18) trixie; urgency=medium
+
+  * A phone just installed no longer restarts over and over when its first
+    start is not healthy: with no good system in the other slot to go back
+    to, the restart only spent the bootloader's tries and left the phone in
+    fastboot. The start is kept and the reason is in the journal.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 18:30:00 +0000
+
+wildos-mobile-update (0.1.17) trixie; urgency=medium
+
+  * Firmware copied off the phone is fetched again at most once per
+    release: a phone whose vendor partition gave nothing restarted on
+    every start, as droid-juicer restarts the phone after each copy.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 16:30:00 +0000
+
 wildos-mobile-update (0.1.16) trixie; urgency=medium
 
   * Pixel 6: the initramfs reads the slot from devinfo when the command

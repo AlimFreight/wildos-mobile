@@ -28,6 +28,10 @@ base=${WILDOS_INSTALLER_BASE:-}
 
 mkdir -p "$out/vendor" "$out/fonts"
 cp "$here/index.html" "$here/install.css" "$here/install.js" "$here/sha256.js" "$out/"
+# The page asks for install.js by its own hash, so a browser holding an
+# older copy for a week still loads the fixed one.
+v=$(sha256sum "$here/install.js" | cut -c1-10)
+sed -i "s|src=\"install.js\"|src=\"install.js?v=$v\"|" "$out/index.html"
 cp "$here/vendor/"* "$out/vendor/"
 cp "$here/fonts/"*.woff2 "$out/fonts/"
 

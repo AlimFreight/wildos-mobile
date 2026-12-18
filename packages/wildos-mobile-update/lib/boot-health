@@ -33,6 +33,18 @@ slot=$($SLOT current) || { log "no slot on the command line; nothing to judge"; 
 case "$($SLOT info "$slot")" in
     *successful=1*) log "slot $slot is already good"; exit 0 ;;
 esac
+# A restart only helps when the bootloader has a good system to go back to.
+# Right after an install both slots hold the same new system and neither is
+# good yet: restarting spends the tries and leaves the phone in fastboot
+# with nothing on screen, so the start is kept and the reason logged.
+other=$($SLOT other) || other=""
+case "$($SLOT info "$other" 2>/dev/null)" in
+    *successful=1*) ;;
+    *)
+        log "slot $other has no good system to go back to; slot $slot is kept whatever its health"
+        exit 0
+        ;;
+esac
 log "judging the first start of slot $slot"
 
 user=$(awk -F: '$3 >= 1000 && $3 < 60000 { print $1; exit }' /etc/passwd)

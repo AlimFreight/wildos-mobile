@@ -1,5 +1,5 @@
 Public Ed25519 root keys (PEM) of the repositories this phone trusts, and
 any revocation lists shipped with the system, named in the repos.d files
-beside this directory. Wild OS's own root key goes here once it is made at
-the key ceremony (docs/store-hosting.md). Development images get theirs
+beside this directory. wildos-root.pub is Wild OS's own release root; it moves to
+hardware tokens at the key ceremony (docs/store-hosting.md). Development images get theirs
 from the wild-apps-devkey package that tools/wild-app-repo builds.

@@ -12,4 +12,4 @@ docs/store-hosting.md for the keys):
 
 Root= is the offline root key (or several, comma separated, while a new
 root is phased in). Mirrors=, Channel= (default stable) and Revocations=
-are optional. Empty until the Wild OS repository is hosted.
+are optional.

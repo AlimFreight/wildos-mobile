@@ -476,6 +476,13 @@ def flash_scripts(out, version, steps, conf):
 set -e
 cd "$(dirname "$0")"
 FASTBOOT=${{FASTBOOT:-fastboot}}
+# A recovery's own fastboot (fastbootd, LineageOS has one) cannot start the
+# helper and names the phone differently: the bootloader's is needed.
+if [ "$($FASTBOOT getvar is-userspace 2>&1 | sed -n 's/^is-userspace: *//p')" = yes ]; then
+    echo "The phone is in fastbootd, restarting it into the bootloader"
+    $FASTBOOT reboot bootloader
+    sleep 5
+fi
 product=$($FASTBOOT getvar product 2>&1 | sed -n 's/^product: *//p')
 unlocked=$($FASTBOOT getvar unlocked 2>&1 | sed -n 's/^unlocked: *//p')
 slot=$($FASTBOOT getvar current-slot 2>&1 | sed -n 's/^current-slot: *//p')
@@ -493,6 +500,12 @@ rem bootloader unlocked. Erases all data on the phone.
 setlocal
 cd /d "%~dp0"
 if "%FASTBOOT%"=="" set FASTBOOT=fastboot
+for /f "tokens=2" %%a in ('%FASTBOOT% getvar is-userspace 2^>^&1 ^| findstr /b "is-userspace:"') do set USERSPACE=%%a
+if "%USERSPACE%"=="yes" (
+    echo The phone is in fastbootd, restarting it into the bootloader
+    %FASTBOOT% reboot bootloader
+    ping -n 6 127.0.0.1 >nul
+)
 for /f "tokens=2" %%a in ('%FASTBOOT% getvar product 2^>^&1 ^| findstr /b "product:"') do set PRODUCT=%%a
 for /f "tokens=2" %%a in ('%FASTBOOT% getvar unlocked 2^>^&1 ^| findstr /b "unlocked:"') do set UNLOCKED=%%a
 for /f "tokens=2" %%a in ('%FASTBOOT% getvar current-slot 2^>^&1 ^| findstr /b "current-slot:"') do set SLOT=%%a

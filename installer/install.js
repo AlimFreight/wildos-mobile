@@ -125,6 +125,15 @@ async function isUnlocked() {
 async function readPhone() {
   const fb = state.fb;
   const v = async (name) => (await fb.getVariable(name)) || '';
+  // A phone with LineageOS or another custom recovery can be in fastbootd,
+  // the recovery's own fastboot, which can't boot the install helper and
+  // names the phone differently. The bootloader's fastboot is the one the
+  // installer needs, so the phone is sent there and read again.
+  if ((await v('is-userspace')) === 'yes') {
+    status('#st-phone', 'wait', 'Restarting into the bootloader');
+    await fb.runCommand('reboot-bootloader');
+    await waitForPhone(3 * 60 * 1000);
+  }
   const phone = {
     product: await v('product'),
     unlocked: await isUnlocked(),

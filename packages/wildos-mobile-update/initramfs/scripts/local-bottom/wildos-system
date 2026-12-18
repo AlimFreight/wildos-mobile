@@ -167,5 +167,14 @@ mkdir -p "$fw"
 if [ -d "$root/usr/lib/firmware/updates" ]; then
     mount -o bind "$fw" "$root/usr/lib/firmware/updates" \
         || panic "Could not mount the phone's firmware"
-    [ -n "$(ls -A "$fw")" ] || rm -f "$root/var/lib/droid-juicer/status.json"
+    # Once per release: droid-juicer restarts the phone after copying, so a
+    # copy that leaves nothing (a vendor partition it cannot read) must not
+    # be tried again on every start, which made a restart loop.
+    if [ -z "$(ls -A "$fw")" ]; then
+        tried=$root/var/lib/wildos/firmware-tried
+        if [ "$(cat "$tried" 2>/dev/null)" != "$version" ]; then
+            echo "$version" > "$tried"
+            rm -f "$root/var/lib/droid-juicer/status.json"
+        fi
+    fi
 fi

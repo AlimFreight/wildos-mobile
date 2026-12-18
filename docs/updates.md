@@ -179,7 +179,10 @@ Settings helper.
    the successful bit. If the health check fails, the unit restarts the
    phone (`FailureAction=reboot`); the slot has no tries left, the
    bootloader marks it unbootable and returns to the previous slot, and
-   Settings says so.
+   Settings says so. When the other slot is not good either (right after an
+   install, both slots hold the same new system), there is nothing to return
+   to: the check is skipped and the slot kept, so a bad first start shows on
+   screen and in the journal instead of ending in fastboot.
 
 **Healthy** means all of these at once, unchanged for 20 seconds, within 240
 seconds of power on: D-Bus, logind, polkit, NetworkManager and greetd are
