@@ -7,7 +7,7 @@
  *
  * It is the lock screen's PIN pad (wild-shell's LockScreen.qml and
  * PinPad.qml, "PIN entry" board): the blurred wallpaper, the lock tile,
- * "Enter PIN", six diamonds and the 76pt glass keypad, at the same sizes and
+ * "Enter PIN", six dots and the 76pt glass keypad, at the same sizes and
  * places, so the PIN typed at start looks like the one typed at the lock
  * screen and is the only one asked for. Sizes are the board's points on a
  * 390 pt wide phone, scaled to the screen.
@@ -318,8 +318,8 @@ static void cover_exec(void *obj, int32_t v) {
     }
 }
 
-/* Diamonds (PinPad.qml, L1 and L2): a diamond pops in past full size and
- * settles; a deleted digit's diamond shrinks to 0.6 as it fades back to
+/* Dots (PinPad.qml, L1 and L2): a dot pops in past full size and
+ * settles; a deleted digit's dot shrinks to 0.6 as it fades back to
  * its outline. */
 static void dot_size_exec(void *obj, int32_t v) {
     lv_obj_set_size(obj, v, v);
@@ -799,7 +799,7 @@ static void build_screen(lv_display_t *disp) {
     /* The pad: dots at 218 pt, the keys 34 pt under them. */
     const int32_t pad_top = u(218);
     /* 11 pt squares turned 45 degrees with 2 pt corners (Unlock board). */
-    const int32_t dot = u(11);
+    const int32_t dot = u(12);
     const int32_t dot_gap = u(18);
     dot_row = plain(scr);
     if (!is_mode("pin")) {
@@ -813,13 +813,10 @@ static void build_screen(lv_display_t *disp) {
         lv_obj_set_size(cell, dot, dot);
         lv_obj_set_pos(cell, i * (dot + dot_gap), 0);
         lv_obj_add_flag(cell, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-        lv_obj_set_style_transform_rotation(cell, 450, 0);
-        lv_obj_set_style_transform_pivot_x(cell, dot / 2, 0);
-        lv_obj_set_style_transform_pivot_y(cell, dot / 2, 0);
 
         dot_ring[i] = plain(cell);
         lv_obj_set_size(dot_ring[i], dot, dot);
-        lv_obj_set_style_radius(dot_ring[i], u(2), 0);
+        lv_obj_set_style_radius(dot_ring[i], LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_border_width(dot_ring[i], u(1.5f), 0);
         lv_obj_set_style_border_color(dot_ring[i], lv_color_white(), 0);
         lv_obj_set_style_border_opa(dot_ring[i], opa(0.55f), 0);
@@ -828,7 +825,7 @@ static void build_screen(lv_display_t *disp) {
         lv_obj_set_user_data(dot_fill[i], (void *)(intptr_t)i);
         lv_obj_set_size(dot_fill[i], dot, dot);
         lv_obj_align(dot_fill[i], LV_ALIGN_CENTER, 0, 0);
-        lv_obj_set_style_radius(dot_fill[i], u(2), 0);
+        lv_obj_set_style_radius(dot_fill[i], LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_color(dot_fill[i], lv_color_white(), 0);
         lv_obj_set_style_bg_opa(dot_fill[i], LV_OPA_TRANSP, 0);
     }

@@ -36,9 +36,18 @@ Item {
         if (name === "practice" && navm === "b") n = steps.indexOf(fwd ? "done" : "nav")
         dir = n >= i ? 1 : -1
         sheet = ""
+        dropKeyboard()
         i = n
         if (steps[n] === "update") runUpdate()
     }
+    // The keyboard follows the focused field, so it only goes away once no
+    // field has focus: after a sheet closes or the step changes.
+    function dropKeyboard() {
+        pw.focus = false
+        page.forceActiveFocus()
+        Qt.inputMethod.hide()
+    }
+    onSheetChanged: if (sheet !== "pw") dropKeyboard()
     function next() { if (i + 1 < steps.length) go(steps[i + 1]) }
     function previous() {
         if (cur === "practice") { pr = 0; prOk = false }

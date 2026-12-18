@@ -107,6 +107,14 @@ System::System(QObject *parent)
     updateStatusPoll();
 
     findBacklight();
+    // A new phone starts at whatever the bootloader left, about 6% on the
+    // 6T. Until the light sensor or the person sets a level, it is 55%.
+    if (!m_settings.contains("display/firstBrightness") && !m_backlight.isEmpty()) {
+        m_settings.setValue("display/firstBrightness", true);
+        if (m_brightness < 40) {
+            applyBrightness(55);
+        }
+    }
     watchAudio();
     watchSettings();
 

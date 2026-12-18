@@ -44,7 +44,11 @@ QtObject {
                                         || panel === "recents" || panel === "apps"
 
     readonly property Item homeItem: home
+    // First-run setup in front: it is finished, not left. No home, recent
+    // apps or pull-down until it closes itself on its last step.
+    readonly property bool inSetup: !homeShown && Windows.activeAppId === "org.wildos.Settings.Welcome"
     function goHome() {
+        if (inSetup) return
         Keyboard.hide()
         // Home while arranging home: done, as with the Done button.
         home.finishEditing()
@@ -115,7 +119,7 @@ QtObject {
     // The swipe home from the bottom edge, with the live window under the
     // finger: it shrinks as it rises, home grows in behind it, and the
     // release (distance and speed) decides home or back.
-    readonly property bool liveSwipeReady: WindowControl.available && !locked && !homeShown
+    readonly property bool liveSwipeReady: WindowControl.available && !locked && !homeShown && !inSetup
                                            && panel === "none" && Windows.activeAppId !== ""
     property point swipeBase: Qt.point(0, 0)
     function swipeBegin() {
@@ -381,6 +385,7 @@ QtObject {
 
     // Over an app, its window shrinks from full screen into its card.
     function showRecents() {
+        if (inSetup) return
         Keyboard.hide()
         const appId = Windows.activeAppId
         const over = WindowControl.available && !homeShown && panel === "none" && liveState === "" && appId !== ""
@@ -684,7 +689,7 @@ QtObject {
     // whole screen and then took it back. Native apps redraw; Android
     // (Waydroid) rebuilt its display and every Android window each time,
     // a black flash on Recent apps, the lock screen and prompts.
-    readonly property bool homeBarShown: !locked && !panelCovers && !Permissions.pending
+    readonly property bool homeBarShown: !locked && !panelCovers && !Permissions.pending && !inSetup
     onHomeBarShownChanged: barInput()
     property Window homeBarWindow: Window {
         id: homeBarWindow
@@ -785,8 +790,9 @@ QtObject {
         Banner {
             id: banner
             anchors.fill: parent
-            onOpenShade: root.panel = "shade"
+            onOpenShade: if (!root.inSetup) root.panel = "shade"
             onOpenApp: (appKey, running) => {
+                if (root.inSetup) return
                 if (!running || root.windowOf(appKey) !== "") root.openApp(appKey, Qt.point(bannerWindow.width / 2, Theme.u(52)))
             }
         }

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Never earlier than the system's own release. A phone whose clock the
+# bootloader cannot keep (the 6T starts a fresh install in April 2026)
+# would otherwise reach the network with a clock older than every
+# certificate: first-run setup's update check failed on it, before the
+# network time had arrived.
+set -e
+v=$(sed -n 's/^IMAGE_VERSION=//p' /usr/lib/wildos/os-release | tr -d '"')
+case "$v" in
+    [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9].[0-9][0-9][0-9][0-9]) ;;
+    *) exit 0 ;;
+esac
+stamp=$(echo "$v" | sed 's/^\(....\)\.\(..\)\.\(..\)\.\(..\)\(..\)$/\1-\2-\3 \4:\5:00/')
+floor=$(date -u -d "$stamp" +%s)
+if [ "$(date -u +%s)" -lt "$floor" ]; then
+    date -u -s "@$floor" >/dev/null
+    echo "clock was behind this release, set to $stamp UTC"
+fi

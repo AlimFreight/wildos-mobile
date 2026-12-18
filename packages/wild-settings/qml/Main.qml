@@ -96,5 +96,11 @@ AppWindow {
         }
     }
 
+    // Setup is not left by Back: on its first step Back does nothing,
+    // elsewhere it goes to the step before.
+    readonly property bool inWelcome: !!stack.currentItem && stack.currentItem.objectName === "welcome"
+    closeOnRootBack: !inWelcome
+    onRootBack: if (inWelcome) stack.currentItem.previous()
+
     Component.onCompleted: open(startArgs, true)
 }

@@ -88,8 +88,11 @@ Item {
         edge.shell.panelPulling = ""
     }
 
+    // Not during first-run setup (Main.qml inSetup).
+    readonly property bool pullable: !!edge.shell && !edge.shell.inSetup
     DragHandler {
         id: drag
+        enabled: edge.pullable
         target: null
         xAxis.enabled: false
         // Down only; the first pixel already moves the pull-down.
@@ -120,7 +123,7 @@ Item {
     // fast mouse pull), a pointer that leaves while pressed went down: open.
     HoverHandler {
         onHoveredChanged: {
-            if (hovered || !(drag.active || tap.pressed)) return
+            if (hovered || !(drag.active || tap.pressed) || !edge.pullable) return
             edge.takeScreen(false)
             edge.shell.panel = "shade"
             edge.shell.panelDrag = 0
@@ -130,6 +133,7 @@ Item {
 
     TapHandler {
         id: tap
+        enabled: edge.pullable
         onPressedChanged: {
             if (pressed) edge.takeScreen(true)
             else restore.restart()

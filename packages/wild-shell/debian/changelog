@@ -1,3 +1,13 @@
+wild-shell (0.3.97) trixie; urgency=medium
+
+  * First-run setup cannot be left: no home bar, recent apps, pull-down or
+    notification taps while it is in front.
+  * PIN entry shows round dots, not diamonds.
+  * Brighter: a new phone starts at 55%, and adaptive brightness aims
+    higher (a lit room about 50%, a dark one 20%).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 12:00:00 +0000
+
 wild-shell (0.3.96) trixie; urgency=medium
 
   * The shell draws in the font chosen in setup or Settings (Albert Sans

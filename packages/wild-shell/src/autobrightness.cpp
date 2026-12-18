@@ -91,11 +91,13 @@ void AutoBrightness::sensorChanged(const QString &interface, const QVariantMap &
 }
 
 // Room light to backlight, on a log scale as the eye sees it: a dark room
-// about 6%, a lit room about 35%, daylight indoors 60%, sun full.
+// about 20%, a lit room about 50%, daylight indoors 70%, sun full. The
+// earlier curve (6% in the dark, 35% in a lit room) left a new phone too
+// dim to read at a desk.
 int AutoBrightness::curve(double lux)
 {
     static const QList<QPair<double, double>> points = {
-        {0.0, 6}, {1.0, 14}, {5.0, 24}, {20.0, 35}, {80.0, 48}, {300.0, 62}, {1500.0, 80}, {8000.0, 100}};
+        {0.0, 20}, {1.0, 28}, {5.0, 38}, {20.0, 50}, {80.0, 60}, {300.0, 70}, {1500.0, 85}, {8000.0, 100}};
     const double x = qLn(1.0 + qMax(0.0, lux));
     for (int i = 1; i < points.size(); ++i) {
         const double x0 = qLn(1.0 + points[i - 1].first);

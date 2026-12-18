@@ -1,3 +1,19 @@
+wild-settings (0.6.49) trixie; urgency=medium
+
+  * Setup: the keyboard goes away once the Wi-Fi password sheet closes or
+    the step changes, and Back never closes setup (on its first step it
+    does nothing).
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 12:00:00 +0000
+
+wild-settings (0.6.48) trixie; urgency=medium
+
+  * ModemManager is read only once it is running, never started by
+    Settings: on a new phone, starting it waited for the modem, and
+    first-run setup came up long after home.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 11:30:00 +0000
+
 wild-settings (0.6.47) trixie; urgency=medium
 
   * A Wi-Fi network shows "private address" only when the address in

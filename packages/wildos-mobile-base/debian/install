@@ -28,3 +28,4 @@ power/wild-power-saver usr/lib/wildos-mobile/
 power/power-saver.conf usr/lib/wildos/
 locales/locales.list usr/share/wildos/
 locales/generate-locales usr/lib/wildos-mobile/
+clock/wildos-clock-floor usr/lib/wildos-mobile/

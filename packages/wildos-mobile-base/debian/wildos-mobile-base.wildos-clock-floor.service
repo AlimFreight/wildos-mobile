@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep the clock no earlier than this release
+DefaultDependencies=no
+After=local-fs.target wildos-rtc-offset.service
+Before=time-set.target sysinit.target systemd-timesyncd.service
+Wants=time-set.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/wildos-mobile/wildos-clock-floor
+
+[Install]
+WantedBy=sysinit.target

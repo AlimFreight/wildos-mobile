@@ -7,6 +7,8 @@
 #include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusReply>
+#include <QDBusServiceWatcher>
+#include <QDBusConnectionInterface>
 #include <QDBusVariant>
 #include <QDir>
 #include <QFile>
@@ -202,6 +204,12 @@ Mobile::Mobile(QObject *parent)
     bus.connect(NM, NM_SETTINGS, NM + ".Settings", "NewConnection", this, SLOT(scheduleRefresh()));
     bus.connect(NM, NM_SETTINGS, NM + ".Settings", "ConnectionRemoved", this, SLOT(scheduleRefresh()));
     bus.connect(NM, QString(), NM + ".Settings.Connection", "Updated", this, SLOT(scheduleRefresh()));
+    // ModemManager is only asked once it is running: a call would start
+    // it, and while the modem is still coming up it is held back behind
+    // qcom-modem-setup for up to 45 s, which kept first-run setup off the
+    // screen on a new phone. It is read again as soon as it appears.
+    auto *names = new QDBusServiceWatcher(MM, bus, QDBusServiceWatcher::WatchForRegistration, this);
+    connect(names, &QDBusServiceWatcher::serviceRegistered, this, &Mobile::scheduleRefresh);
     refresh();
 }
 
@@ -228,7 +236,9 @@ void Mobile::refresh()
     m_cellBroadcast = false;
 
     QStringList modems;
-    introspect(MM, MM_PATH + "/Modem", &modems, nullptr);
+    if (QDBusConnection::systemBus().interface()->isServiceRegistered(MM)) {
+        introspect(MM, MM_PATH + "/Modem", &modems, nullptr);
+    }
     // One modem: phones have one, and a second SIM is a slot of the same
     // modem (SimSlots), not a second modem.
     if (!modems.isEmpty()) {

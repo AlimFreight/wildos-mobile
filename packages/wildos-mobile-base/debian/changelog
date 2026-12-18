@@ -1,3 +1,11 @@
+wildos-mobile-base (0.2.19) trixie; urgency=medium
+
+  * The clock never starts earlier than the release: a fresh 6T started in
+    April 2026, and first-run setup could not check for updates because
+    every certificate looked not yet valid.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 12:00:00 +0000
+
 wildos-mobile-base (0.2.18) trixie; urgency=medium
 
   * Mobile data is there from the start: a "Mobile data" profile with the

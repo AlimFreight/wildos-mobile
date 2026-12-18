@@ -1,3 +1,10 @@
+wild-unlock (0.1.7) trixie; urgency=medium
+
+  * The start-up unlock screen shows round PIN dots, as the lock screen
+    does, not diamonds.
+
+ -- Wild OS <dev@wildos.invalid>  Fri, 18 Dec 2026 12:00:00 +0000
+
 wild-unlock (0.1.6) trixie; urgency=medium
 
   * The unlock screen is set in Albert Sans like the rest of the phone:

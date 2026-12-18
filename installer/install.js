@@ -47,7 +47,8 @@ function clearError(id) {
 
 // Turns WebUSB and fastboot failures into something a person can act on.
 function explain(err) {
-  const msg = (err && (err.message || err.toString())) || 'Unknown error';
+  let msg = (err && (err.message || err.toString())) || '';
+  if (!msg || msg === 'null' || msg === 'undefined') msg = 'The phone stopped answering. Unplug it, put it back in fastboot mode and press Connect phone again.';
   if (err && err.name === 'NotFoundError') return 'No phone was chosen. Press Connect phone again and pick the phone in fastboot mode.';
   if (/Access denied|Unable to claim|SecurityError/i.test(msg)) {
     return 'The browser could not open the phone. Close any other program using it (Android Studio, adb, another installer tab) and connect again.';
@@ -79,6 +80,20 @@ function go(n) {
   state.reached = Math.max(state.reached, n);
   document.querySelectorAll('.page').forEach((p) => { p.hidden = Number(p.dataset.step) !== n; });
   renderSteps();
+  // However step 4 is reached (Continue, the step list, Back), a phone that
+  // is unlocked already skips the unlock and its wipe.
+  if (n === 4) skipUnlockIfDone();
+}
+
+async function skipUnlockIfDone() {
+  if (!state.phone || !state.fb) return;
+  if (!state.phone.unlocked) {
+    try { state.phone.unlocked = await isUnlocked(); } catch { return; }
+  }
+  if (state.phone.unlocked && state.step === 4) {
+    $('#dev-lock').textContent = 'Unlocked';
+    showUnlocked();
+  }
 }
 
 function finish(n) {
@@ -88,16 +103,36 @@ function finish(n) {
 
 // Connecting -------------------------------------------------------------
 
+// Some 6T bootloaders answer getvar product with OnePlus6T rather than
+// sdm845. The person still confirms the model with the tick at Connect.
+const PRODUCT_ALIASES = { OnePlus6T: 'sdm845' };
+
+// The 6T's bootloader can leave getvar unlocked empty; oem device-info
+// then says it in words ("Device unlocked: true").
+async function isUnlocked() {
+  const fb = state.fb;
+  const v = ((await fb.getVariable('unlocked')) || '').toLowerCase();
+  if (v === 'yes' || v === 'true') return true;
+  if (v === 'no' || v === 'false') return false;
+  try {
+    const info = (await fb.runCommand('oem device-info')).text || '';
+    return /device unlocked:\s*true/i.test(info);
+  } catch {
+    return false;
+  }
+}
+
 async function readPhone() {
   const fb = state.fb;
   const v = async (name) => (await fb.getVariable(name)) || '';
   const phone = {
     product: await v('product'),
-    unlocked: (await v('unlocked')) === 'yes',
+    unlocked: await isUnlocked(),
     slot: await v('current-slot'),
     serial: await v('serialno'),
   };
-  const match = Object.keys(PHONES).find((d) => PHONES[d].product === phone.product);
+  const product = PRODUCT_ALIASES[phone.product] || phone.product;
+  const match = Object.keys(PHONES).find((d) => PHONES[d].product === product);
   if (!match) {
     const names = Object.values(PHONES).map((p) => p.phone).join(' and the ');
     throw new Error(`This phone (${phone.product || 'unknown'}) isn’t one Wild OS installs on yet. Supported: the ${names}.`);
@@ -252,7 +287,19 @@ async function unlock() {
   try {
     // The command returns once the phone has its confirmation screen up; the
     // phone then wipes itself and restarts into its old system.
-    await state.fb.runCommand('flashing unlock');
+    try {
+      await state.fb.runCommand('flashing unlock');
+    } catch (err) {
+      // A bootloader that is unlocked already refuses the command; the
+      // phone is ready, so there is nothing to wait for.
+      if (/already/i.test((err && err.message) || '') || (await isUnlocked())) {
+        state.phone.unlocked = true;
+        $('#dev-lock').textContent = 'Unlocked';
+        showUnlocked();
+        return;
+      }
+      throw err;
+    }
     st.innerHTML = 'Waiting for the phone in fastboot';
     row(rows, `When the phone has started, turn it off and hold ${phoneInfo().key} and Power`, '');
     await waitForPhone(30 * 60 * 1000);
@@ -327,18 +374,35 @@ async function fetchImage(name, info, onBytes) {
   const dir = await cacheDir();
   const have = await cached(dir, name, info.sha256);
   if (have && have.size === info.size) { onBytes(info.size); return have; }
-  const res = await fetch(release() + name);
-  if (!res.ok || !res.body) throw new Error(`Could not download ${name} (${res.status}).`);
   const handle = await dir.getFileHandle(name, { create: true });
   const out = await handle.createWritable();
   const hash = new Sha256();
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    hash.update(value);
-    await out.write(value);
-    onBytes(value.length);
+  // A dropped connection on a slow or busy line is picked up where it
+  // stopped (Range), rather than failing a 1 GB download near the end.
+  let got = 0;
+  let tries = 0;
+  while (got < info.size) {
+    try {
+      const res = await fetch(release() + name, got ? { headers: { Range: `bytes=${got}-` } } : {});
+      if (!res.ok || !res.body || (got && res.status !== 206)) throw new Error(`Could not download ${name} (${res.status}).`);
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        hash.update(value);
+        await out.write(value);
+        got += value.length;
+        onBytes(value.length);
+        tries = 0;
+      }
+      if (got < info.size) throw new Error('short read');
+    } catch (err) {
+      if (++tries > 8) {
+        await out.close().catch(() => {});
+        throw new Error(`The download of ${name} kept stopping. Check the connection and press Download again.`);
+      }
+      await sleep(Math.min(30000, 2000 * tries));
+    }
   }
   await out.close();
   const sha = hash.hex();
@@ -546,9 +610,6 @@ function init() {
   $('#install').addEventListener('click', install);
   $('#start').addEventListener('click', start);
   $('#again').addEventListener('click', () => location.reload());
-  // A phone that is unlocked already skips the unlock (and the wipe).
-  const toUnlock = document.querySelector('[data-step="3"] [data-next]');
-  toUnlock.addEventListener('click', () => { if (state.phone && state.phone.unlocked) showUnlocked(); }, true);
   go(1);
 }
 

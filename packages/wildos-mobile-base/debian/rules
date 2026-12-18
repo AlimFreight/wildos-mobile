@@ -9,6 +9,7 @@ override_dh_installsystemd:
 	dh_installsystemd --name=wildos-vpn-lockdown-apply
 	dh_installsystemd --name=wildos-privacy-camera
 	dh_installsystemd --name=wildos-power-profile
+	dh_installsystemd --name=wildos-clock-floor
 
 override_dh_installsystemduser:
 	dh_installsystemduser --name=wild-privacy-microphone
@@ -21,6 +22,7 @@ override_dh_fixperms:
 		debian/wildos-mobile-base/usr/lib/wildos-mobile/wild-privacy-guard \
 		debian/wildos-mobile-base/usr/lib/wildos-mobile/wildos-power-profile \
 		debian/wildos-mobile-base/usr/lib/wildos-mobile/wild-power-saver \
-		debian/wildos-mobile-base/usr/lib/wildos-mobile/generate-locales
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/generate-locales \
+		debian/wildos-mobile-base/usr/lib/wildos-mobile/wildos-clock-floor
 	# NetworkManager ignores connection profiles anyone else can read.
 	chmod 600 debian/wildos-mobile-base/usr/lib/NetworkManager/system-connections/mobile-data.nmconnection

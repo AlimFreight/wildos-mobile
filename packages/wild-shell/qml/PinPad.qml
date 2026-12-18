@@ -2,11 +2,11 @@ import QtQuick
 import WildShell
 import WildShell.Backend
 
-// Six PIN diamonds over a 3 x 4 keypad of 76pt rounded-square keys, as on
+// Six PIN dots over a 3 x 4 keypad of 76pt rounded-square keys, as on
 // the start-up unlock screen. Digits also come from a hardware keyboard.
 //
-// Polish doc L1 to L4, L6, L7: a diamond pops in past full size and settles;
-// a deleted digit's diamond shrinks back to its outline; keys light the moment they
+// Polish doc L1 to L4, L6, L7: a dot pops in past full size and settles;
+// a deleted digit's dot shrinks back to its outline; keys light the moment they
 // are touched and fade out slowly, so fast typing leaves a short trail; a
 // wrong PIN shakes the dots. With Hide key presses (L7) nothing lights or
 // moves, and only the haptic says a key went down.
@@ -89,27 +89,23 @@ FocusScope {
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: Theme.u(18)
         transform: Translate { id: shakeX }
-        // The diamonds turn inside their own cells, so the row keeps its
-        // spacing.
         Repeater {
             model: pad.length
-            // Diamonds (PIN entry board): 11 point squares turned 45
-            // degrees with 2 point corners. Entered ones are solid white;
+            // Round dots, 12 points across. Entered ones are solid white;
             // empty ones a soft white outline, which reads over any
             // wallpaper.
             Item {
                 id: dot
                 required property int index
                 readonly property bool filled: index < pad.pin.length
-                width: Theme.u(11)
+                width: Theme.u(12)
                 height: width
                 Item {
                     anchors.fill: parent
-                    rotation: 45
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: Theme.u(2)
+                        radius: width / 2
                         color: "transparent"
                         border.width: Math.max(1, Theme.u(1.5))
                         border.color: Qt.rgba(1, 1, 1, 0.55)
@@ -118,7 +114,7 @@ FocusScope {
                     Rectangle {
                         id: fill
                         anchors.fill: parent
-                        radius: Theme.u(2)
+                        radius: width / 2
                         color: flash.running ? flashColour.value : "#ffffff"
                         scale: grow.value
                         opacity: dot.filled ? 1 : 0
