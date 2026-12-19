@@ -59,6 +59,13 @@ current() {
                 for s in a b; do
                     [ "$(readlink -f "/dev/disk/by-partlabel/vbmeta_$s")" = "$node" ] && { echo "$s"; return; }
                 done ;;
+            # Other 6T firmware (#270) passes neither, but adds the started
+            # slot's system partition as an Android root.
+            root=PARTUUID=*)
+                node=$(readlink -f "/dev/disk/by-partuuid/${arg#root=PARTUUID=}") || continue
+                for s in a b; do
+                    [ "$(readlink -f "/dev/disk/by-partlabel/system_$s")" = "$node" ] && { echo "$s"; return; }
+                done ;;
         esac
     done
     # Booted through U-Boot (the Pixel 6), the kernel gets no slot from the

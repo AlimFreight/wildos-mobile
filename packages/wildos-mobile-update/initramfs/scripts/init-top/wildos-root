@@ -1,0 +1,23 @@
+#!/bin/sh
+# The root is the data partition the boot image names, its own root= and so
+# the first one on the command line. Qualcomm's bootloader appends its own
+# for Android, root=PARTUUID= of the slot's system partition: some OnePlus 6T
+# firmware does (#270, not the test phone's), and initramfs-tools keeps the
+# last root= it sees. It then mounted the erofs system partition as the
+# root, which cannot be written, so every start ended in a panic and a
+# restart ten seconds after the PIN. Writing ROOT to param.conf is how
+# initramfs-tools lets a script change it.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+root=""
+for x in $(cat /proc/cmdline); do
+    case "$x" in
+        root=*) root=${x#root=}; break ;;
+    esac
+done
+[ -n "$root" ] || exit 0
+echo "ROOT='$root'" >> /conf/param.conf

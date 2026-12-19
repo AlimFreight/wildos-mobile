@@ -1,3 +1,18 @@
+wildos-mobile-update (0.1.19) trixie; urgency=medium
+
+  * A OnePlus 6T whose firmware adds its own root= no longer restarts ten
+    seconds after every PIN: its bootloader adds a second root= naming the
+    system partition, initramfs-tools took that one and mounted the
+    read-only system image as the data partition. The initramfs now keeps
+    the boot image's own root=, the first on the command line.
+  * The same firmware names the started slot only through that root=, the
+    slot's system partition: the initramfs and lib/slot (RAUC, updates,
+    the start-up health check) read the slot from it when the command line
+    has neither the slot suffix nor vbmeta.device, so an update into slot b
+    is checked against slot b's system and not slot a's.
+
+ -- Wild OS <dev@wildos.invalid>  Sat, 19 Dec 2026 12:00:00 +0000
+
 wildos-mobile-update (0.1.18) trixie; urgency=medium
 
   * A phone just installed no longer restarts over and over when its first

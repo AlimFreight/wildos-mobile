@@ -75,6 +75,11 @@ LA.UM.8.3.c25, `PartitionTableUpdate.c`, `UpdateCmdLine.c`):
   Not successful with tries left: spend one, boot. No tries, or unbootable:
   mark it unbootable and switch to the other slot **only if that one is
   successful and bootable**, else fail to fastboot.
+- `fastboot boot` goes through the same check: with no slot it would start
+  (say A unbootable with 0 tries, B never successful), it fails with
+  "Failed to load/authenticate boot image: Load Error", whatever the
+  image. `fastboot set_active` on the current slot clears unbootable
+  and gives back the tries, which fixes it (#270).
 - `qbootctl -s X` makes X active with priority 3 and **one try** (it writes
   0x0F to the byte), updates the slot attributes of every A/B partition
   (abl, aop, tz, ..., boot, system, vendor, modem), swaps their type GUIDs,

@@ -313,7 +313,10 @@ def factory_cmd(args):
 #   included.
 # - "helper" boots helper-<current slot>.img from RAM, which copies the
 #   running slot's firmware to the other slot, checks the copy and
-#   restarts into fastboot (devices/oneplus-fajita/helper/init).
+#   restarts into fastboot (devices/oneplus-fajita/helper/init). The
+#   installers run set_active on the current slot first: after a failed
+#   start the bootloader refuses to boot anything from RAM on that slot.
+#   It is not a manifest step, since it needs the slot the phone reports.
 # - The release goes on both slots; the data partition is erased and made
 #   on first start.
 FASTBOOT_STEPS = [
@@ -456,12 +459,18 @@ def flash_scripts(out, version, steps, conf):
     sh_steps, bat_steps = [], []
     for s in steps:
         if s == ["helper"]:
+            # The bootloader refuses fastboot boot from a slot that has
+            # stopped starting (unbootable, or out of tries after a first
+            # start that kept restarting): "Load Error". set_active on the
+            # running slot gives it its tries back and switches nothing.
             # The helper restarts into fastboot when it is done; the next
             # command waits for the phone to come back.
             sh_steps.append('echo "Copying slot $slot firmware to the other slot (about a minute)"\n'
+                            '$FASTBOOT set_active "$slot"\n'
                             '$FASTBOOT boot "helper-$slot.img"\nsleep 15\n'
                             '$FASTBOOT getvar product >/dev/null 2>&1\n')
             bat_steps.append("echo Copying slot %SLOT% firmware to the other slot (about a minute)\n"
+                             "%FASTBOOT% set_active %SLOT% || exit /b 1\n"
                              "%FASTBOOT% boot helper-%SLOT%.img || exit /b 1\n"
                              # timeout refuses to run without a console;
                              # ping waits the same 15 s.

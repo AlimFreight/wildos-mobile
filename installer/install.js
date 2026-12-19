@@ -53,6 +53,9 @@ function explain(err) {
   if (/Access denied|Unable to claim|SecurityError/i.test(msg)) {
     return 'The browser could not open the phone. Close any other program using it (Android Studio, adb, another installer tab) and connect again.';
   }
+  if (/Failed to load\/authenticate boot image/i.test(msg)) {
+    return 'The phone’s bootloader would not start the helper. Hold Power until the phone turns off, start it in fastboot mode again (Volume up and Power), connect and run the check again. If it says the same, open an issue with what fastboot getvar all prints.';
+  }
   if (/disconnected|device was|NetworkError|transferIn|transferOut/i.test(msg)) {
     return 'The phone disconnected. Check the cable, put the phone back in fastboot mode and press the button again.';
   }
@@ -444,6 +447,23 @@ function logLine(text, cls) {
   log.appendChild(line);
 }
 
+// The 6T's bootloader starts an image sent with fastboot boot only from a
+// slot it would start anyway. A slot marked unbootable, or one that used
+// up its tries without ever starting fully (a first start that kept
+// restarting does both), fails with "Failed to load/authenticate boot
+// image: Load Error", and the bootloader only falls back to the other slot
+// when that one has started before, which on a phone mid-install it never
+// has. set_active on the slot the phone already runs gives it its tries
+// back and clears the mark without switching anything, and step 7 ends
+// with set_active a regardless.
+async function readySlot(fb, slot) {
+  const v = async (name) => ((await fb.getVariable(name)) || '').toLowerCase();
+  const stuck = (await v(`slot-unbootable:${slot}`)) === 'yes'
+    || ((await v(`slot-successful:${slot}`)) !== 'yes' && (await v(`slot-retry-count:${slot}`)) === '0');
+  await fb.runCommand(`set_active:${slot}`);
+  return stuck;
+}
+
 async function firmware() {
   clearError('#fw-err');
   const btn = $('#fw');
@@ -460,6 +480,9 @@ async function firmware() {
       if (s[0] === 'erase') {
         await state.fb.runCommand(`erase:${s[1]}`);
       } else if (s[0] === 'helper') {
+        if (await readySlot(state.fb, phone.slot)) {
+          logLine(`slot ${phone.slot} had stopped starting after earlier attempts, the bootloader may start it again`);
+        }
         await state.fb.bootBlob(helper);
         logLine('started in memory, nothing installed');
         logLine(`copying slot ${phone.slot} firmware to the other slot, the phone shows its progress`);

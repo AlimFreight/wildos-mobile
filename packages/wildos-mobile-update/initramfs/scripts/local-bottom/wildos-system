@@ -25,6 +25,7 @@ usrhash=""
 usrsize=""
 suffix=""
 vbmeta=""
+android=""
 dev=0
 for x in $(cat /proc/cmdline); do
     case "$x" in
@@ -32,6 +33,7 @@ for x in $(cat /proc/cmdline); do
         wildos.usrsize=*) usrsize=${x#wildos.usrsize=} ;;
         androidboot.slot_suffix=*) suffix=${x#androidboot.slot_suffix=} ;;
         androidboot.vbmeta.device=PARTUUID=*) vbmeta=${x#androidboot.vbmeta.device=PARTUUID=} ;;
+        root=PARTUUID=*) android=${x#root=PARTUUID=} ;;
         wildos.dev=1) dev=1 ;;
     esac
 done
@@ -48,6 +50,20 @@ if [ -z "$suffix" ] && [ -n "$vbmeta" ]; then
     node=$(readlink -f "/dev/disk/by-partuuid/$vbmeta")
     for s in a b; do
         [ "$(readlink -f "/dev/disk/by-partlabel/vbmeta_$s")" = "$node" ] && suffix=_$s
+    done
+fi
+# Other 6T firmware (#270) passes neither, but adds root=PARTUUID= of the
+# started slot's system partition for Android (init-top/wildos-root keeps
+# it from being mounted as the root).
+if [ -z "$suffix" ] && [ -n "$android" ]; then
+    i=0
+    while [ ! -e "/dev/disk/by-partuuid/$android" ] && [ $i -lt 300 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    node=$(readlink -f "/dev/disk/by-partuuid/$android")
+    for s in a b; do
+        [ "$(readlink -f "/dev/disk/by-partlabel/system_$s")" = "$node" ] && suffix=_$s
     done
 fi
 # Tensor's bootloader (Pixel 6) passes no slot to a kernel U-Boot starts,

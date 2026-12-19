@@ -92,6 +92,15 @@ our kernel and a tiny initramfs that:
   page and flash-all know it finished. On any failure it stays on the
   screen and never touches the running slot.
 
+Right before the helper, the installers run `set_active` on the slot the
+phone already runs. The bootloader boots an image from RAM only on a slot
+it would start anyway: a slot marked unbootable, or one out of tries after
+a first start that kept restarting, makes `fastboot boot` answer
+"Failed to load/authenticate boot image: Load Error", and it falls back to
+the other slot only if that one has started successfully before, which a
+phone mid-install never has (#270). `set_active` on the same slot gives it
+its tries back and clears the mark without switching any partition.
+
 The running slot goes in the helper's command line (`wildos.fwsrc=a|b`);
 the release carries `helper-a.img` and `helper-b.img`, made by
 tools/wild-release from one image. Before the helper, `dtbo_a` and
