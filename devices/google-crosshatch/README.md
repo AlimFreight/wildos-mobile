@@ -48,6 +48,7 @@ and `crosshatch-firmware-links` links them there. Wi-Fi's board data is
 |---|---|
 | Display | msm with the S6E3HA8 panel driver (patch 0009), brightness works |
 | GPU | Adreno 630 through msm |
+| Cameras | Both front IMX355 and the rear IMX363 (patch 0010) show and capture. No autofocus: nothing drives the focus motors, so pictures are soft |
 | Touch | Expected to work (patch 0008) |
 | Wi-Fi, Bluetooth, USB, charging | Expected to work |
 | Everything else | As on the Pixel 3 (devices/google-blueline/README.md) |
