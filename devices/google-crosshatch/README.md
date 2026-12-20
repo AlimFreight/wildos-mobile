@@ -17,12 +17,14 @@ SP1A.210812.016.C2), SHA-256
 
 `qcom/sdm845-google-crosshatch.dtb`. Upstream's tree for the XL has:
 
-- **No panel driver yet.** MDSS and the display clock controller are
-  disabled, so the screen is the framebuffer the bootloader leaves behind
-  (`simple-framebuffer`, driven by simpledrm). Expect no brightness control
-  and no screen-off. The XL's Samsung AMB630QY01 panel (an S6E3HA8 driver
-  chip) went into the qcom tree in December 2026; move to it once our
-  kernel carries it.
+- **No panel.** Our patch
+  `kernel/sdm845/patches/linux-7.3-sdm845/0009` adds it: the Samsung
+  S6E3HA8 driver learns the Pixel 3 XL's start-up commands and brightness
+  (DCS, 0 to 1023), taken from Google's
+  `dsi-panel-s6e3ha8-dsc-wqhd-cmd.dtsi`, and the dts enables MDSS and DSI.
+  The bootloader's `simple-framebuffer` is disabled: with both displays
+  present the unlock screen opens the framebuffer and goes black when msm
+  takes over. `dispcc_sdm845` must be in the initramfs or msm never probes.
 - **No touchscreen.** Our patch
   `kernel/sdm845/patches/linux-7.3-sdm845/0008` adds it from Google's
   `sdm845-c1-touch.dtsi`: a Samsung S6SY761 (`samsung,s6sy761`, driver
@@ -30,10 +32,6 @@ SP1A.210812.016.C2), SHA-256
   AP/sensor-hub switch (GPIO 136) are held high by GPIO hogs, since the
   mainline driver drives neither. The chip keeps its firmware in flash.
   `export-boot.sh` stops the build if the dtb has no `samsung,s6sy761`.
-
-The GPU has no display to attach to, so the command line sets
-`msm.separate_gpu_kms=1`: msm then offers the Adreno 630 as a render-only
-device beside simpledrm.
 
 ## Firmware
 
@@ -48,8 +46,8 @@ and `crosshatch-firmware-links` links them there. Wi-Fi's board data is
 
 | Part | State |
 |---|---|
-| Display | Bootloader framebuffer: picture, no brightness or screen-off |
-| GPU | Render-only (msm.separate_gpu_kms) |
+| Display | msm with the S6E3HA8 panel driver (patch 0009), brightness works |
+| GPU | Adreno 630 through msm |
 | Touch | Expected to work (patch 0008) |
 | Wi-Fi, Bluetooth, USB, charging | Expected to work |
 | Everything else | As on the Pixel 3 (devices/google-blueline/README.md) |
@@ -58,8 +56,8 @@ and `crosshatch-firmware-links` links them there. Wi-Fi's board data is
 
 The Pixel 3 list, plus:
 
-1. Picture at the PIN screen, and `cat /sys/class/drm/card*/device/uevent`
-   shows simpledrm.
+1. Picture at the PIN screen, and `/sys/class/backlight/ae94000.dsi.0`
+   exists.
 2. `dmesg | grep -i s6sy761` and touch at the PIN screen.
 3. `ls /dev/dri/`: a renderD node from msm.
 
@@ -85,9 +83,9 @@ b1c1-0.4-7617406.
 - **Mobile data (IPA) is off**: `modprobe.blacklist=ipa`. With the driver
   loaded the phone resets about two seconds after ModemManager sets up the
   modem, with nothing in the log. Calls and SMS do not use it.
-- **GPU**: `msm.separate_gpu_kms=1` gives a render node while the display
-  stays on the bootloader's framebuffer (GL_RENDERER FD630). Without it the
-  compositor renders on the CPU and the chip reaches 80 °C.
+- **GPU**: on the bootloader's framebuffer the compositor rendered on the
+  CPU and the chip reached 80 °C. `msm.separate_gpu_kms=1` gave a render
+  node as a stopgap; with the panel driver (patch 0009) it is not needed.
 - If the very first start dies between choosing the PIN and the system
   coming up, the lock screen never learns the PIN. Zero the start of
   `userdata` and start again.

@@ -8,7 +8,7 @@ dm_crypt
 # driver, panel-samsung-s6e3ha8 with our patch 0009, is built in) and the
 # Samsung S6SY761 touchscreen. Without dispcc in here msm-mdss gives up
 # waiting for it and the display never starts. The GPU stays a separate
-# DRM device (msm.separate_gpu_kms on the command line); the zap shader
+# DRM device; the zap shader
 # and DSP firmware come from qcom-phone-utils' initramfs hook.
 dispcc_sdm845
 msm

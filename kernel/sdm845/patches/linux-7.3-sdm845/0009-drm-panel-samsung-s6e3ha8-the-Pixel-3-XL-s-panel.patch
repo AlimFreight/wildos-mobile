@@ -14,20 +14,32 @@ the Pixel 3.
 ---
 diff -ru a/arch/arm64/boot/dts/qcom/sdm845-google-crosshatch.dts b/arch/arm64/boot/dts/qcom/sdm845-google-crosshatch.dts
 --- a/arch/arm64/boot/dts/qcom/sdm845-google-crosshatch.dts	2026-12-19 23:38:01
-+++ b/arch/arm64/boot/dts/qcom/sdm845-google-crosshatch.dts	2026-12-19 23:38:54
-@@ -15,11 +15,6 @@
++++ b/arch/arm64/boot/dts/qcom/sdm845-google-crosshatch.dts	2026-12-20 09:49:09
+@@ -15,17 +15,15 @@
  	voltage-max-design-microvolt = <4400000>;
  };
  
 -&dispcc {
 -	/* Disable for now so simple-framebuffer continues working */
--	status = "disabled";
++/*
++ * msm drives the panel from the start. With the bootloader's framebuffer
++ * also registered, the unlock screen in the initramfs opens that one and
++ * loses it when msm takes over.
++ */
++&framebuffer0 {
+ 	status = "disabled";
+ };
+ 
+-&framebuffer0 {
+-	width = <1440>;
+-	height = <2960>;
+-	stride = <(1440 * 4)>;
 -};
 -
- &framebuffer0 {
- 	width = <1440>;
- 	height = <2960>;
-@@ -51,12 +46,66 @@
+ /*
+  * The touchscreen: a Samsung S6SY761 on QUP2 (i2c2), as in Google's
+  * sdm845-c1-touch.dtsi, where the Pixel 3 has an ST FTS5 at 0x49. Its
+@@ -51,12 +49,66 @@
  	};
  };
  

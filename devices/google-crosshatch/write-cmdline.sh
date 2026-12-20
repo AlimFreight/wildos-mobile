@@ -7,7 +7,7 @@
 # end of the kernel's 2 KB.
 set -e
 
-echo "mobile.qcomsoc=qcom/sdm845 mobile.vendor=google mobile.model=crosshatch msm.separate_gpu_kms=1 modprobe.blacklist=ipa \
+echo "mobile.qcomsoc=qcom/sdm845 mobile.vendor=google mobile.model=crosshatch modprobe.blacklist=ipa \
 quiet splash loglevel=3 vt.global_cursor_default=0 logo.nologo fbcon=vc:2-6 \
 plymouth.ignore-serial-consoles panic=10" | tr -s ' ' > /boot/cmdline.txt
 cat /boot/cmdline.txt
