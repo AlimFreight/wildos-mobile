@@ -80,9 +80,12 @@ b1c1-0.4-7617406.
   firmware on the first start and restarts the phone once.
 - **`console=null`.** The bootloader appends it; the kernel needs
   `CONFIG_NULL_TTY=y` or udev dies in the initramfs and the phone loops.
-- **Mobile data (IPA) is off**: `modprobe.blacklist=ipa`. With the driver
-  loaded the phone resets about two seconds after ModemManager sets up the
-  modem, with nothing in the log. Calls and SMS do not use it.
+- **IPA (mobile data)**: on the bootloader's framebuffer the phone reset
+  about two seconds after ModemManager set up the modem, with nothing in
+  the log, so IPA was blacklisted. With msm driving the panel (patch 0009)
+  the reset is gone: IPA sets up and the phone stays up. Why is not known.
+  If it returns, `modprobe.blacklist=ipa` on the command line gets a
+  usable phone back. Data itself is untested (no SIM).
 - **GPU**: on the bootloader's framebuffer the compositor rendered on the
   CPU and the chip reached 80 °C. `msm.separate_gpu_kms=1` gave a render
   node as a stopgap; with the panel driver (patch 0009) it is not needed.
