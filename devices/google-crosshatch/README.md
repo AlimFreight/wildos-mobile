@@ -32,7 +32,7 @@ SP1A.210812.016.C2), SHA-256
   `export-boot.sh` stops the build if the dtb has no `samsung,s6sy761`.
 
 The GPU has no display to attach to, so the command line sets
-`msm.separate_gpu_drm=1`: msm then offers the Adreno 630 as a render-only
+`msm.separate_gpu_kms=1`: msm then offers the Adreno 630 as a render-only
 device beside simpledrm.
 
 ## Firmware
@@ -49,7 +49,7 @@ and `crosshatch-firmware-links` links them there. Wi-Fi's board data is
 | Part | State |
 |---|---|
 | Display | Bootloader framebuffer: picture, no brightness or screen-off |
-| GPU | Render-only (msm.separate_gpu_drm) |
+| GPU | Render-only (msm.separate_gpu_kms) |
 | Touch | Expected to work (patch 0008) |
 | Wi-Fi, Bluetooth, USB, charging | Expected to work |
 | Everything else | As on the Pixel 3 (devices/google-blueline/README.md) |
@@ -62,3 +62,37 @@ The Pixel 3 list, plus:
    shows simpledrm.
 2. `dmesg | grep -i s6sy761` and touch at the PIN screen.
 3. `ls /dev/dri/`: a renderD node from msm.
+
+## What the first install on real hardware showed (2026-12-19)
+
+Tested on a Pixel 3 XL coming from LineageOS 22.2, bootloader
+b1c1-0.4-7617406.
+
+- **The bootloader refuses `fastboot flash system_a`** ("should be flashed
+  in fastbootd") and `fastboot boot`. The generated `flash-all.sh` stops
+  there. What worked: flash `boot_a`/`boot_b` with fastboot, then write
+  `system_a`/`system_b` from a root shell on the phone with `dd`. A
+  development image has that shell on its first USB serial port while the
+  phone waits at the PIN pad; a custom recovery with `adb` works too.
+- **Vendor firmware.** Android 10 and later keep `vendor` inside a
+  retrofit super partition whose metadata sits at the start of `system_a`,
+  which Wild OS overwrites. Write Google's unsparsed `vendor.img` (from the
+  Android 12 factory image) to the physical `vendor_a` partition the same
+  way; droid-juicer then copies the Wi-Fi, modem, DSP, GPU and Bluetooth
+  firmware on the first start and restarts the phone once.
+- **`console=null`.** The bootloader appends it; the kernel needs
+  `CONFIG_NULL_TTY=y` or udev dies in the initramfs and the phone loops.
+- **Mobile data (IPA) is off**: `modprobe.blacklist=ipa`. With the driver
+  loaded the phone resets about two seconds after ModemManager sets up the
+  modem, with nothing in the log. Calls and SMS do not use it.
+- **GPU**: `msm.separate_gpu_kms=1` gives a render node while the display
+  stays on the bootloader's framebuffer (GL_RENDERER FD630). Without it the
+  compositor renders on the CPU and the chip reaches 80 °C.
+- If the very first start dies between choosing the PIN and the system
+  coming up, the lock screen never learns the PIN. Zero the start of
+  `userdata` and start again.
+
+Seen working: display (framebuffer), touch, Wi-Fi, modem firmware and
+ModemManager, ADSP/CDSP, Bluetooth firmware load, GPU rendering, camera
+preview. Not checked yet: calls, SMS, audio, brightness, suspend, RAUC
+update. `bootmac-bluetooth.service` fails to set the Bluetooth address.

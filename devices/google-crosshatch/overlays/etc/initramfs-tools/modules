@@ -7,7 +7,7 @@ dm_crypt
 # The disk unlock screen: the bootloader's framebuffer (simpledrm, built
 # in) until the Pixel 3 XL's Samsung panel has a driver in our kernel, and
 # the Samsung S6SY761 touchscreen. msm comes along for the GPU alone
-# (msm.separate_gpu_drm on the command line); the zap shader and DSP
+# (msm.separate_gpu_kms on the command line); the zap shader and DSP
 # firmware come from qcom-phone-utils' initramfs hook.
 msm
 s6sy761
