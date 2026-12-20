@@ -7,15 +7,19 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # debos pulls in fakemachine, debootstrap and qemu-user for foreign-arch chroots.
 # It goes in with its recommends, and fakemachine boots the container's own
-# kernel, so linux-image-amd64 is needed too.
-# qemu-system-arm and qemu-efi-aarch64 run the aarch64 virtual phone.
+# kernel, so linux-image-<host arch> is needed too. On an arm64 host (an
+# Apple Silicon Mac under colima) the arm64 tools are native: the cross
+# packages are amd64-only and the native gcc answers to aarch64-linux-gnu-.
+# qemu-system-arm and qemu-efi-aarch64 run the aarch64 virtual phone;
+# ipxe-qemu has the virtio NIC ROM that fakemachine's arm64 guest asks for.
 # devscripts, sbuild and friends build our Debian packages from M2 on.
 # erofs-utils, mkbootimg, rauc and squashfs-tools build the signed system
 # images and update bundles (docs/updates.md); android-sdk-libsparse-utils
 # makes the sparse userdata image fastboot writes to the Pixel 6.
 # arm64 is added so package builds can install arm64 build dependencies and
 # cross-compile with crossbuild-essential-arm64.
-RUN dpkg --add-architecture arm64 \
+RUN arch="$(dpkg --print-architecture)" \
+ && if [ "$arch" = amd64 ]; then dpkg --add-architecture arm64; cross="crossbuild-essential-arm64 libc6:arm64 libgcc-s1:arm64 libstdc++6:arm64"; else cross=""; fi \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       android-sdk-libsparse-utils \
@@ -23,7 +27,6 @@ RUN dpkg --add-architecture arm64 \
       build-essential \
       ca-certificates \
       cryptsetup-bin \
-      crossbuild-essential-arm64 \
       curl \
       debhelper \
       devscripts \
@@ -38,6 +41,7 @@ RUN dpkg --add-architecture arm64 \
       git \
       gpg \
       imagemagick \
+      ipxe-qemu \
       jq \
       meson \
       mkbootimg \
@@ -61,8 +65,8 @@ RUN dpkg --add-architecture arm64 \
       unzip \
       xz-utils \
       yamllint \
- && apt-get install -y --no-install-recommends libc6:arm64 libgcc-s1:arm64 libstdc++6:arm64 \
- && apt-get install -y debos linux-image-amd64 \
+ && { [ -z "$cross" ] || apt-get install -y --no-install-recommends $cross; } \
+ && apt-get install -y debos "linux-image-$arch" \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src

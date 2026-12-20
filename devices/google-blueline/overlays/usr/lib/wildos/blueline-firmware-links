@@ -22,8 +22,11 @@ for f in "$src"/*; do
     [ -e "$f" ] || continue
     name=${f##*/}
     ln -sfn "../../pixel3/$name" "$dst/$name"
+    # Mobian's tree (7.3) asks for qcom/sdm845/pixel3/<x>.mbn instead: the
+    # same link beside the .mdt serves it.
     case $name in
-        *.mdt) ln -sfn "../../pixel3/$name" "$dst/${name%.mdt}.mbn" ;;
+        *.mdt) ln -sfn "../../pixel3/$name" "$dst/${name%.mdt}.mbn"
+               ln -sfn "$name" "$src/${name%.mdt}.mbn" ;;
     esac
 done
 # Bluetooth: the device tree names no firmware for the WCN3990, so the

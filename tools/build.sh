@@ -39,7 +39,8 @@ Options:
   -d, --device NAME   Target device: qemu-virt (default; the phone's arm64,
                       emulated), qemu-x86 (x86_64 preview, fast with KVM).
                       oneplus-fajita (OnePlus 6T), google-oriole (Pixel 6),
-                      google-blueline (Pixel 3);
+                      google-blueline (Pixel 3), google-crosshatch
+                      (Pixel 3 XL);
                       oneplus-enchilada is planned for M5.
   -o, --out DIR       Where build output goes (default: build/ in the repo)
       --engine NAME   Container engine: podman or docker
@@ -86,7 +87,7 @@ done
 [ -n "$command" ] || { usage; exit 1; }
 
 case "$device" in
-    qemu-virt|qemu-x86|google-oriole|google-blueline|oneplus-fajita) ;;
+    qemu-virt|qemu-x86|google-oriole|google-blueline|google-crosshatch|oneplus-fajita) ;;
     oneplus-enchilada)
         die "device '$device' is planned for milestone M5; see devices/$device/README.md" ;;
     *) die "unknown device '$device' (see devices/)" ;;

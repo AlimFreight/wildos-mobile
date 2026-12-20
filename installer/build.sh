@@ -48,6 +48,7 @@ print(m["device"], m["product"], m["version"], str(["helper"] in m["steps"]).low
         oneplus-fajita) phone="OnePlus 6T" codename=fajita fbkey="Volume up" ;;
         google-oriole) phone="Pixel 6" codename=oriole fbkey="Volume down" ;;
         google-blueline) phone="Pixel 3" codename=blueline fbkey="Volume down" ;;
+        google-crosshatch) phone="Pixel 3 XL" codename=crosshatch fbkey="Volume down" ;;
         *) echo "installer/build.sh: no words for $device" >&2; exit 1 ;;
     esac
     package=
