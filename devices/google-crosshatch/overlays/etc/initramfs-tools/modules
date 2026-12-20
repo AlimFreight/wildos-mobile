@@ -4,10 +4,12 @@
 # kernel; dependencies of the modules below come along.
 # Root: LUKS on the UFS.
 dm_crypt
-# The disk unlock screen: the bootloader's framebuffer (simpledrm, built
-# in) until the Pixel 3 XL's Samsung panel has a driver in our kernel, and
-# the Samsung S6SY761 touchscreen. msm comes along for the GPU alone
-# (msm.separate_gpu_kms on the command line); the zap shader and DSP
-# firmware come from qcom-phone-utils' initramfs hook.
+# The disk unlock screen: the display clock controller, msm (the panel
+# driver, panel-samsung-s6e3ha8 with our patch 0009, is built in) and the
+# Samsung S6SY761 touchscreen. Without dispcc in here msm-mdss gives up
+# waiting for it and the display never starts. The GPU stays a separate
+# DRM device (msm.separate_gpu_kms on the command line); the zap shader
+# and DSP firmware come from qcom-phone-utils' initramfs hook.
+dispcc_sdm845
 msm
 s6sy761
