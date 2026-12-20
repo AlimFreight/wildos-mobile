@@ -93,6 +93,6 @@ b1c1-0.4-7617406.
   `userdata` and start again.
 
 Seen working: display (framebuffer), touch, Wi-Fi, modem firmware and
-ModemManager, ADSP/CDSP, Bluetooth firmware load, GPU rendering, camera
-preview. Not checked yet: calls, SMS, audio, brightness, suspend, RAUC
-update. `bootmac-bluetooth.service` fails to set the Bluetooth address.
+ModemManager, ADSP/CDSP, sound, Bluetooth scanning, GPU rendering, camera
+preview. Not checked yet: calls, SMS, suspend, RAUC update.
+`bootmac-bluetooth.service` fails to set the Bluetooth address.
