@@ -48,9 +48,9 @@ and `crosshatch-firmware-links` links them there. Wi-Fi's board data is
 |---|---|
 | Display | msm with the S6E3HA8 panel driver (patch 0009), brightness works |
 | GPU | Adreno 630 through msm |
-| Cameras | Both front IMX355 and the rear IMX363 (patch 0010) show and capture. No autofocus: nothing drives the focus motors, so pictures are soft |
-| Touch | Expected to work (patch 0008) |
-| Wi-Fi, Bluetooth, USB, charging | Expected to work |
+| Cameras | Both front IMX355 and the rear IMX363 (patch 0010) show and capture. No autofocus: nothing drives the focus motors, so pictures are soft. Saved rear photos have a green cast (below) |
+| Touch | Works (patch 0008), about 120 reports a second |
+| Wi-Fi, Bluetooth, USB, charging | Wi-Fi and USB work, Bluetooth finds devices |
 | Everything else | As on the Pixel 3 (devices/google-blueline/README.md) |
 
 ## To test on a Pixel 3 XL
@@ -98,3 +98,28 @@ Seen working: display (framebuffer), touch, Wi-Fi, modem firmware and
 ModemManager, ADSP/CDSP, sound, Bluetooth scanning, GPU rendering, camera
 preview. Not checked yet: calls, SMS, suspend, RAUC update.
 `bootmac-bluetooth.service` fails to set the Bluetooth address.
+
+## Smoothness and open problems (2026-12-21)
+
+The owner found the phone slow throughout and stopped the port there. What
+was measured on the phone, for whoever picks it up:
+
+- **Lost frames, fixed.** The kernel refused about 80 finished frames in two
+  and a half minutes with EBUSY ("Atomic commit failed: Device or resource
+  busy"). `kernel/sdm845/patches/linux-7.3-sdm845/0011` fixes it in the shared
+  sdm845 kernel: none of about 7000 were refused afterwards. It did not
+  change how the phone felt.
+- **Not the cause:** the GPU's lowest speed (257 or 520 MHz, the same share
+  of late frames), the animation scale in Developer options, touch (17 to
+  60 ms from a first touch to a new picture in most samples). The
+  `a6xx_gmu_init` "Mx Level 416 not found" errors at start are harmless on
+  the Adreno 630.
+- **Browser.** It has the most late frames, about 11% against 4% elsewhere,
+  and shows artifacts while a page scrolls. Suspected, not proven:
+  `apps/browser/qml/BrowserPage.qml` animates the page's margins with its
+  bars, so the page is laid out again on every frame of that animation.
+- **Memory.** With a few apps open 4 GB leaves 300 to 500 MB available, and
+  wildos-perfd closes background apps.
+- **Green rear photos.** White balance starts again when the camera changes
+  to full size for a photo, and the burst is taken before it has settled
+  (gains R 1.34 B 1.17, where the preview had settled at about R 1.7 B 1.45).
