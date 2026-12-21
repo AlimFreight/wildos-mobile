@@ -1,0 +1,23 @@
+memory_purge: fall back to MADV_DONTNEED under an old seccomp filter
+
+Chromium's sandbox allows MADV_DONTNEED but answers MADV_DONTNEED_LOCKED
+with EPERM (sandbox/linux/seccomp-bpf-helpers/baseline_policy.cc), which
+hardened_malloc treats as fatal: with Hardened memory on, every renderer
+of the browser died on its first purge and pages stayed blank.
+
+--- a/memory.c	2026-12-21 10:45:59
++++ b/memory.c	2026-12-21 10:45:59
+@@ -98,7 +98,12 @@
+ #endif
+ 
+ void memory_purge(void *ptr, size_t size) {
+-    if (unlikely(madvise(ptr, size, MADV_DONTNEED_LOCKED))) {
++    // Wild OS: a seccomp filter written before MADV_DONTNEED_LOCKED existed
++    // answers it with EPERM. Chromium's is one, so every QtWebEngine renderer
++    // died here. Plain MADV_DONTNEED purges the same memory unless it is
++    // locked, and then it fails and this is fatal as before.
++    if (unlikely(madvise(ptr, size, MADV_DONTNEED_LOCKED)) &&
++            (errno != EPERM || madvise(ptr, size, MADV_DONTNEED))) {
+         fatal_error("madvise failure");
+     }
+ }

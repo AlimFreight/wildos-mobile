@@ -1,3 +1,11 @@
+hardened-malloc (2026111800-1wildos2) trixie; urgency=medium
+
+  * memory_purge falls back to MADV_DONTNEED where a seccomp filter refuses
+    MADV_DONTNEED_LOCKED: the browser's renderers died on it and pages
+    stayed blank with Hardened memory on.
+
+ -- Wild OS <dev@wildos.invalid>  Mon, 21 Dec 2026 17:00:00 +0000
+
 hardened-malloc (2026111800-1wildos1) trixie; urgency=medium
 
   * Package upstream tag 2026111800 for Wild OS Mobile.

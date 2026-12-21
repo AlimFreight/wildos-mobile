@@ -9,7 +9,12 @@ HM_FLAGS = CONFIG_NATIVE=false CONFIG_WERROR=false CC=$(DEB_HOST_GNU_TYPE)-gcc C
 %:
 	dh $@
 
+# The source is fetched fresh for every build (upstream.conf), so the patch
+# goes on here.
 override_dh_auto_build:
+	[ -e src/.wildos-patched ] || { \
+		for p in patches/*.patch; do patch -d src -p1 < $$p || exit 1; done && \
+		touch src/.wildos-patched; }
 	$(MAKE) -C src VARIANT=default $(HM_FLAGS)
 	$(MAKE) -C src VARIANT=light $(HM_FLAGS)
 
